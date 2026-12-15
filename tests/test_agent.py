@@ -1,0 +1,117 @@
+"""Agent tests with a fake LLM: tool-calling loop, tool_use_failed fallback, bad JSON, offline mode."""
+import json
+import sys
+from pathlib import Path
+from types import SimpleNamespace as NS
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from app import config  # noqa: E402
+from app.agent import IncidentAgent  # noqa: E402
+from app.memory import LocalMemory, incident_to_text  # noqa: E402
+
+PAST = json.loads((config.DATA_DIR / "past_incidents.json").read_text(encoding="utf-8"))
+ALERTS = {a["id"]: a for a in json.loads((config.DATA_DIR / "live_alerts.json").read_text(encoding="utf-8"))}
+PLAN = {"summary": "s", "likely_root_cause": "pool", "confidence": "high",
+        "matched_incidents": [{"id": "INC-1042", "why": "same error"}], "immediate_actions": ["a"],
+        "avoid": ["restart"], "who_to_page": ["Priya"], "estimated_time_to_mitigate": "10m", "prevention": "p"}
+
+
+def msg(content=None, tool_calls=None):
+    return NS(choices=[NS(message=NS(content=content, tool_calls=tool_calls))])
+
+
+def tc(i, name, args):
+    return NS(id=f"c{i}", function=NS(name=name, arguments=args))
+
+
+class FakeGroq:
+    def __init__(self, script):
+        self.script, self.calls = list(script), []
+        self.chat = NS(completions=NS(create=self.create))
+
+    def create(self, **kw):
+        self.calls.append(kw)
+        step = self.script.pop(0)
+        if isinstance(step, Exception):
+            raise step
+        return step
+
+
+def make_agent(tmp_path, script):
+    mem = LocalMemory()
+    mem.path = tmp_path / "m.json"
+    mem.docs = []
+    mem.retain_incidents(PAST)
+    agent = IncidentAgent(mem)
+    agent.groq = FakeGroq(script)
+    return agent
+
+
+def test_tool_loop_then_json(tmp_path):
+    agent = make_agent(tmp_path, [
+        msg(tool_calls=[tc(1, "search_incident_memory", '{"query":"pgbouncer max_client_conn"}'),
+                        tc(2, "reflect_on_history", '{"question":"pattern?"}')]),
+        msg(content="```json\n" + json.dumps(PLAN) + "\n```"),
+    ])
+    r = agent.triage(ALERTS["ALERT-2207"])
+    assert r["plan"]["matched_incidents"][0]["id"] == "INC-1042"
+    assert any(m["document_id"] == "INC-1042" for m in r["memories"])
+    tools = [t["tool"] for t in r["trace"]]
+    assert tools == ["recall (automatic)", "search_incident_memory", "reflect_on_history"]
+    # tool results were sent back to the model
+    assert agent.groq.calls[1]["messages"][-1]["role"] == "tool"
+
+
+def test_tool_use_failed_falls_back(tmp_path):
+    agent = make_agent(tmp_path, [RuntimeError("tool_use_failed"), msg(content=json.dumps(PLAN))])
+    r = agent.triage(ALERTS["ALERT-2207"])
+    assert r["plan"]["likely_root_cause"] == "pool"
+    assert any("Tool calling failed" in n for n in r["notes"])
+    assert agent.groq.calls[-1]["response_format"] == {"type": "json_object"}
+    assert "tools" not in agent.groq.calls[-1]
+
+
+def test_malformed_args_and_unknown_tool(tmp_path):
+    agent = make_agent(tmp_path, [
+        msg(tool_calls=[tc(1, "search_incident_memory", "{not json"), tc(2, "drop_tables", "{}")]),
+        msg(content="Here is my answer in prose"),  # not JSON -> JSON-mode retry
+        msg(content=json.dumps(PLAN)),
+    ])
+    r = agent.triage(ALERTS["ALERT-2211"])
+    errs = [t.get("error") for t in r["trace"] if t.get("error")]
+    assert "malformed arguments" in errs and "unknown tool" in errs
+    assert r["plan"]["summary"] == "s"
+
+
+def test_no_memory_mode_has_no_history(tmp_path):
+    agent = make_agent(tmp_path, [msg(content=json.dumps(PLAN))])
+    r = agent.triage(ALERTS["ALERT-2207"], use_memory=False)
+    assert r["memories"] == [] and r["plan"]["matched_incidents"] == [] and r["plan"]["who_to_page"] == []
+    assert "Memories" not in agent.groq.calls[0]["messages"][1]["content"]
+
+
+def test_offline_and_recall_quality(tmp_path):
+    agent = make_agent(tmp_path, [])
+    agent.groq = None
+    expected = {"ALERT-2207": "INC-1042", "ALERT-2211": "INC-1058", "ALERT-2215": "INC-1049"}
+    for aid, inc in expected.items():
+        r = agent.triage(ALERTS[aid])
+        ids = [m["document_id"] for m in r["memories"][:3]]
+        assert ids[0] == inc, (aid, ids)
+
+
+def test_resolve_is_recalled_next_time(tmp_path):
+    agent = make_agent(tmp_path, [])
+    agent.groq = None
+    agent.resolve(ALERTS["ALERT-2224"], {"root_cause": "os-data-2 disk watermark", "fix": "Deleted old merchants_v3 index, shard reallocated",
+                                          "minutes": 30, "responder": "Rahul", "agent_helpful": False})
+    hits = agent.memory.recall("OpenSearch shard UNASSIGNED high disk watermark merchants")
+    assert hits and hits[0].document_id == "ALERT-2224"
+    assert "was NOT helpful" in hits[0].text
+
+
+def test_incident_text_contains_key_fields():
+    t = incident_to_text(PAST[0])
+    for s in ("INC-1042", "Root cause", "What did NOT work", "Responders"):
+        assert s in t

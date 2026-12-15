@@ -1,0 +1,52 @@
+[
+  {
+    "id": "ALERT-2207",
+    "fired_at": "2026-12-16T11:42:00+05:30",
+    "severity": "SEV1",
+    "service": "payments-api",
+    "title": "payments-api 5xx rate 31% after v2.41 deploy",
+    "alert": "payments-api 5xx rate 31% (threshold 2%) for 4m; p99 latency 8.7s",
+    "context": "v2.41 deployed 6 minutes ago. Release notes: 'Scale payments-api to 18 replicas for year-end sale; bump DB_POOL_MAX to 35 for refunds batch.'",
+    "logs": "2026-12-16T06:12:03Z ERROR payments-api pgxpool: failed to acquire connection: context deadline exceeded\n2026-12-16T06:12:03Z LOG pgbouncer: closing because: no more connections allowed (max_client_conn) (age=0s)\n2026-12-16T06:12:04Z WARN payments-api handler=/v1/charges status=503 duration=8711ms"
+  },
+  {
+    "id": "ALERT-2211",
+    "fired_at": "2026-12-16T13:05:00+05:30",
+    "severity": "SEV2",
+    "service": "notifier-worker",
+    "title": "notifier-worker consumer lag 137k on payment-events",
+    "alert": "kafka consumer group notifier-worker lag 137,402 on topic payment-events (threshold 10,000)",
+    "context": "Customers on Twitter complaining about missing payment receipts. One notifier-worker pod has 23 restarts.",
+    "logs": "panic: json: cannot unmarshal string into Go struct field PaymentEvent.merchant_id of type int64\ngoroutine 41 [running]:\nnotifier-worker partition=11 offset=11873520 crashed, restarting (restart 23)"
+  },
+  {
+    "id": "ALERT-2215",
+    "fired_at": "2026-12-16T15:30:00+05:30",
+    "severity": "SEV2",
+    "service": "auth-service",
+    "title": "auth-service login success rate dropped to 84%",
+    "alert": "auth-service login success rate 84% (threshold 97%); session-cache used_memory 99%",
+    "context": "auth-service v5.19 released yesterday with 'device fingerprint cache for risk scoring'.",
+    "logs": "ERROR auth-service redis: OOM command not allowed when used memory > 'maxmemory'\nredis-cli --bigkeys: devfp:* 3.8M keys, 0 with TTL"
+  },
+  {
+    "id": "ALERT-2219",
+    "fired_at": "2026-12-16T17:10:00+05:30",
+    "severity": "SEV3",
+    "service": "synthetics",
+    "title": "Synthetic 'checkout-happy-path' failing from 3/4 locations",
+    "alert": "Synthetic check checkout-happy-path failing from Mumbai, Singapore, Frankfurt",
+    "context": "No other alerts firing.",
+    "logs": "synthetic-runner: ERR_CONNECTION_TIMED_OUT checkout.kestrelpay.in (runner pool sg-2)"
+  },
+  {
+    "id": "ALERT-2224",
+    "fired_at": "2026-12-16T18:25:00+05:30",
+    "severity": "SEV2",
+    "service": "search-service",
+    "title": "Merchant search returning empty results",
+    "alert": "search-service zero-result rate 64% (threshold 10%); OpenSearch cluster health YELLOW",
+    "context": "search-service was migrated to OpenSearch 2.17 last week. No past incidents on this service.",
+    "logs": "[WARN ][o.o.c.r.a.AllocationService] [os-data-2] high disk watermark [90%] exceeded, shards will be relocated away from this node\n[ERROR] search-service index=merchants_v4 shard [2] UNASSIGNED reason=ALLOCATION_FAILED"
+  }
+]

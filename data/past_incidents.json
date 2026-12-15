@@ -1,0 +1,300 @@
+[
+  {
+    "id": "INC-1042",
+    "date": "2026-08-04T10:12:00+05:30",
+    "severity": "SEV1",
+    "service": "payments-api",
+    "title": "Payments API 5xx storm after v2.33 rollout",
+    "alert": "payments-api 5xx rate 38% (threshold 2%) for 5m; p99 latency 9.4s",
+    "symptoms": "Checkout failing for ~38% of card payments right after the v2.33 deploy. Pods healthy, CPU low, but requests time out waiting on the database.",
+    "logs": "2026-08-04T04:41:12Z ERROR payments-api pgxpool: failed to acquire connection: context deadline exceeded\n2026-08-04T04:41:12Z ERROR pgbouncer: no more connections allowed (max_client_conn)\n2026-08-04T04:41:13Z WARN  payments-api handler=/v1/charges status=503 duration=9402ms",
+    "root_cause": "v2.33 raised payments-api replicas from 8 to 16 via HPA minReplicas. Each pod opens a pool of 25 connections, so 16 x 25 = 400 exceeded pgbouncer max_client_conn=300. New pods starved older ones of connections.",
+    "resolution": [
+      "Set HPA minReplicas back to 8 (kubectl patch hpa payments-api)",
+      "Confirmed pgbouncer SHOW POOLS cl_waiting dropped to 0",
+      "Error rate back under 1% within 6 minutes"
+    ],
+    "what_didnt_work": "Rolling restart of payments-api pods made it worse: restarting pods reconnect all at once and thundering-herd pgbouncer.",
+    "time_to_resolve_min": 71,
+    "responders": ["Priya Raman (SRE)", "Arjun Mehta (Payments backend)"],
+    "follow_ups": ["Add pgbouncer cl_waiting alert", "Document: replicas x pool_size must stay under max_client_conn"]
+  },
+  {
+    "id": "INC-1049",
+    "date": "2026-08-19T21:30:00+05:30",
+    "severity": "SEV2",
+    "service": "auth-service",
+    "title": "Login failures - Redis session-cache evicting keys",
+    "alert": "auth-service login success rate 71% (threshold 97%)",
+    "symptoms": "Users logged out randomly and failing to log back in. Redis session-cache memory at 100%.",
+    "logs": "2026-08-19T16:01:44Z ERROR auth-service redis: OOM command not allowed when used memory > 'maxmemory'\n2026-08-19T16:01:45Z WARN  auth-service session write failed user=u_88213 err=OOM",
+    "root_cause": "auth-service v5.8 refactor dropped the EX (TTL) argument on SET for refresh tokens, so keys never expired and filled the 6GB maxmemory. Eviction policy was noeviction.",
+    "resolution": [
+      "Temporarily raised maxmemory to 10GB (CONFIG SET maxmemory 10gb)",
+      "Ran scripted SCAN + EXPIRE 1209600 on refresh:* keys without TTL",
+      "Hotfix v5.8.1 restored the TTL on SET"
+    ],
+    "what_didnt_work": "Switching eviction policy to allkeys-lru evicted live session keys and logged out even more users.",
+    "time_to_resolve_min": 95,
+    "responders": ["Rahul Verma (Platform)", "David Okafor (Identity)"],
+    "follow_ups": ["Alert on Redis keys without TTL ratio", "Unit test that asserts TTL on session writes"]
+  },
+  {
+    "id": "INC-1053",
+    "date": "2026-09-01T09:05:00+05:30",
+    "severity": "SEV2",
+    "service": "bank-gateway",
+    "title": "Partner bank HDFX returning HTTP 429 during salary-day peak",
+    "alert": "bank-gateway upstream 429 rate 22% to partner=hdfx",
+    "symptoms": "Payouts to HDFX bank accounts failing on the 1st of the month. Traffic 3.4x normal because of salary disbursements.",
+    "logs": "2026-09-01T03:36:02Z WARN bank-gateway upstream=hdfx status=429 retry-after=2\n2026-09-01T03:36:02Z ERROR bank-gateway payout po_77120 failed after 3 immediate retries",
+    "root_cause": "HDFX enforces 400 req/s per merchant. Our retry logic retried immediately (no backoff) and ignored Retry-After, amplifying the load.",
+    "resolution": [
+      "Enabled payout queue throttling: PAYOUT_MAX_RPS=350 via config flag",
+      "Turned on exponential backoff honoring Retry-After header",
+      "Backlog of 41k payouts drained in 38 minutes"
+    ],
+    "what_didnt_work": "Asking HDFX to raise our limit - their support SLA is 48h, useless mid-incident.",
+    "time_to_resolve_min": 64,
+    "responders": ["Fatima Sheikh (On-call lead)", "Arjun Mehta (Payments backend)"],
+    "follow_ups": ["Pre-scale throttling before every 1st of month", "Negotiate higher limit with HDFX"]
+  },
+  {
+    "id": "INC-1058",
+    "date": "2026-09-12T02:47:00+05:30",
+    "severity": "SEV2",
+    "service": "notifier-worker",
+    "title": "Notification consumer lag - poison message from partner webhook",
+    "alert": "kafka consumer group notifier-worker lag 184,000 on topic payment-events",
+    "symptoms": "SMS and email receipts delayed by up to 2 hours. notifier-worker pods in CrashLoopBackOff.",
+    "logs": "2026-09-11T21:17:09Z panic: json: cannot unmarshal string into Go struct field PaymentEvent.amount of type int64\n2026-09-11T21:17:09Z notifier-worker partition=7 offset=9918231 crashed, restarting",
+    "root_cause": "Partner Razorlite sent amount as a string (\"1499.00\") in a webhook. The event was forwarded to payment-events unvalidated. notifier-worker panics on it, restarts, re-reads the same offset forever.",
+    "resolution": [
+      "Identified the stuck partition/offset from logs (partition 7, offset 9918231)",
+      "Moved the poison event to payment-events.dlq and advanced the offset with kafka-consumer-groups --reset-offsets --shift-by 1",
+      "Lag cleared in 25 minutes"
+    ],
+    "what_didnt_work": "Scaling notifier-worker to 12 replicas did nothing - only one consumer owns the stuck partition.",
+    "time_to_resolve_min": 118,
+    "responders": ["Priya Raman (SRE)"],
+    "follow_ups": ["Validate webhook schema at ingress", "Add DLQ handling in notifier-worker instead of panic"]
+  },
+  {
+    "id": "INC-1061",
+    "date": "2026-09-23T14:20:00+05:30",
+    "severity": "SEV3",
+    "service": "synthetics",
+    "title": "False alarm - checkout synthetic failing from monitoring vendor",
+    "alert": "Synthetic check 'checkout-happy-path' failing from 4/4 locations",
+    "symptoms": "Synthetic monitor red, but real-user checkout conversion normal and no 5xx in our metrics.",
+    "logs": "synthetic-runner: ERR_NAME_NOT_RESOLVED checkout.kestrelpay.in (resolver 10.255.0.2)",
+    "root_cause": "Monitoring vendor had a DNS resolver outage on their runner fleet. Nothing wrong on our side.",
+    "resolution": [
+      "Checked RUM dashboard: conversion steady at 92%",
+      "Confirmed vendor status page incident",
+      "Silenced the synthetic alert for 1h"
+    ],
+    "what_didnt_work": "Paging the checkout team woke 3 people up for nothing.",
+    "time_to_resolve_min": 40,
+    "responders": ["Fatima Sheikh (On-call lead)"],
+    "follow_ups": ["Require RUM error confirmation before paging on synthetics alone"]
+  },
+  {
+    "id": "INC-1067",
+    "date": "2026-10-02T18:55:00+05:30",
+    "severity": "SEV1",
+    "service": "payments-api",
+    "title": "Payments API connection pool exhaustion during Diwali sale scale-up",
+    "alert": "payments-api 5xx rate 24% for 4m; pgbouncer cl_waiting 210",
+    "symptoms": "Ops manually scaled payments-api to 14 replicas ahead of the Diwali sale. Error rate jumped within minutes.",
+    "logs": "2026-10-02T13:22:40Z ERROR payments-api pgxpool: failed to acquire connection: context deadline exceeded\n2026-10-02T13:22:41Z LOG pgbouncer: closing because: no more connections allowed (max_client_conn) (age=0s)",
+    "root_cause": "Same as INC-1042: 14 replicas x 25 pool = 350 > pgbouncer max_client_conn=300. The follow-up doc from INC-1042 was not read during manual scaling.",
+    "resolution": [
+      "Recognised the pattern from INC-1042 within 5 minutes",
+      "Raised pgbouncer max_client_conn to 600 and default_pool_size to 60 (ledger-db can take 500 backend connections)",
+      "Kept 14 replicas for the sale; errors cleared in 3 minutes"
+    ],
+    "what_didnt_work": "Nothing tried - pattern was matched quickly thanks to INC-1042.",
+    "time_to_resolve_min": 19,
+    "responders": ["Priya Raman (SRE)", "Sneha Kulkarni (DBA)"],
+    "follow_ups": ["Make pgbouncer limits part of the scaling checklist", "Consider per-pod pool size 15 instead of 25"]
+  },
+  {
+    "id": "INC-1072",
+    "date": "2026-10-09T11:10:00+05:30",
+    "severity": "SEV2",
+    "service": "partner-gateway",
+    "title": "TLS certificate expired on partner-gateway.kestrelpay.in",
+    "alert": "Blackbox probe partner-gateway TLS handshake failure: certificate has expired",
+    "symptoms": "All partner webhooks failing with TLS errors. Partners reporting failed callbacks.",
+    "logs": "cert-manager: Error presenting challenge: AccessDenied: route53:ChangeResourceRecordSets not authorized for role cert-manager-irsa\ncert-manager: Certificate partner-gateway-tls not ready, retrying in 1h",
+    "root_cause": "cert-manager DNS-01 renewal had been silently failing for 25 days after the Route53 IAM policy was tightened in a Terraform cleanup.",
+    "resolution": [
+      "Restored route53:ChangeResourceRecordSets on the cert-manager IRSA role",
+      "Forced renewal: kubectl cert-manager renew partner-gateway-tls -n edge",
+      "Cert issued in 2 minutes; webhooks recovered"
+    ],
+    "what_didnt_work": "Restarting the ingress controller - the cert secret was simply stale.",
+    "time_to_resolve_min": 52,
+    "responders": ["Rahul Verma (Platform)"],
+    "follow_ups": ["Alert when any cert expires in < 14 days", "Alert on cert-manager Certificate Ready=False > 1h"]
+  },
+  {
+    "id": "INC-1078",
+    "date": "2026-10-17T03:15:00+05:30",
+    "severity": "SEV2",
+    "service": "ledger-db",
+    "title": "Ledger DB slow queries - long-running analytics transaction blocking autovacuum",
+    "alert": "ledger-db p95 query latency 2.8s (threshold 300ms); replication lag 240s",
+    "symptoms": "Balance lookups slow, reconciliation jobs timing out. Dead tuples on ledger_entries growing.",
+    "logs": "LOG: automatic vacuum of table \"ledger.public.ledger_entries\": skipped, oldest xmin is far in the past\npg_stat_activity: pid=48121 state='idle in transaction' xact_age=06:12:44 application_name='metabase'",
+    "root_cause": "A Metabase analytics query opened a transaction on the primary and stayed idle in transaction for 6+ hours, holding back xmin so autovacuum could not clean ledger_entries.",
+    "resolution": [
+      "Found the blocker: SELECT pid, xact_start FROM pg_stat_activity ORDER BY xact_start LIMIT 5",
+      "Terminated it: SELECT pg_terminate_backend(48121)",
+      "Ran VACUUM (VERBOSE, ANALYZE) ledger_entries; latency normal after 20 min"
+    ],
+    "what_didnt_work": "Failover to replica - replica had the same bloat and 240s lag.",
+    "time_to_resolve_min": 87,
+    "responders": ["Sneha Kulkarni (DBA)"],
+    "follow_ups": ["Point Metabase at the read replica only", "Set idle_in_transaction_session_timeout = 15min"]
+  },
+  {
+    "id": "INC-1083",
+    "date": "2026-10-28T16:40:00+05:30",
+    "severity": "SEV2",
+    "service": "bank-gateway",
+    "title": "Intermittent 5xx on outbound bank calls - CoreDNS latency (ndots)",
+    "alert": "bank-gateway outbound error rate 6%, p99 DNS lookup 1.8s",
+    "symptoms": "Random timeouts calling partner bank APIs. CoreDNS CPU at 95%.",
+    "logs": "bank-gateway: dial tcp: lookup api.hdfx-bank.com.bank.svc.cluster.local: i/o timeout\ncoredns: [ERROR] plugin/errors: 2 api.hdfx-bank.com.svc.cluster.local. A: read udp timeout",
+    "root_cause": "Default ndots:5 meant every external lookup tried 4 cluster search domains first, 5x-ing DNS QPS after traffic growth. CoreDNS saturated.",
+    "resolution": [
+      "Set dnsConfig ndots:2 on bank-gateway deployment",
+      "Scaled CoreDNS from 2 to 6 replicas and enabled NodeLocal DNSCache",
+      "Error rate to 0.1%"
+    ],
+    "what_didnt_work": "Increasing bank-gateway HTTP timeout only hid the problem and grew queue depth.",
+    "time_to_resolve_min": 133,
+    "responders": ["Rahul Verma (Platform)", "Priya Raman (SRE)"],
+    "follow_ups": ["Apply ndots:2 cluster-wide via admission policy"]
+  },
+  {
+    "id": "INC-1089",
+    "date": "2026-11-01T09:20:00+05:30",
+    "severity": "SEV3",
+    "service": "bank-gateway",
+    "title": "HDFX 429s again on salary day - throttle not pre-enabled",
+    "alert": "bank-gateway upstream 429 rate 9% to partner=hdfx",
+    "symptoms": "Same as INC-1053: 1st of month salary payouts hitting HDFX rate limit.",
+    "logs": "2026-11-01T03:50:11Z WARN bank-gateway upstream=hdfx status=429 retry-after=1",
+    "root_cause": "PAYOUT_MAX_RPS throttle was reverted to default after INC-1053 and nobody pre-enabled it for November 1st.",
+    "resolution": [
+      "Re-applied PAYOUT_MAX_RPS=350 (runbook from INC-1053)",
+      "Backoff already in code since INC-1053, so impact was small",
+      "Resolved in 12 minutes"
+    ],
+    "what_didnt_work": "N/A",
+    "time_to_resolve_min": 12,
+    "responders": ["Fatima Sheikh (On-call lead)"],
+    "follow_ups": ["Cron job: enable payout throttle on last day of every month at 23:00 IST"]
+  },
+  {
+    "id": "INC-1094",
+    "date": "2026-11-08T13:05:00+05:30",
+    "severity": "SEV2",
+    "service": "checkout-web",
+    "title": "checkout-web pods OOMKilled after Node 22 upgrade",
+    "alert": "checkout-web pod restarts 47 in 30m (OOMKilled)",
+    "symptoms": "Checkout page intermittently 502 from ingress while pods restart. Memory climbs linearly to the 1Gi limit in ~25 minutes.",
+    "logs": "kubelet: Container checkout-web OOMKilled (limit 1Gi)\ncheckout-web: <--- Last few GCs ---> Mark-Compact 1012.4 (1040.1) -> 1009.8 MB, allocation failure",
+    "root_cause": "Node 22 upgrade combined with an old version of the SSR cache library leaked rendered pages in a module-level Map.",
+    "resolution": [
+      "Rolled back to the Node 20 image (checkout-web:v3.18.2)",
+      "Later fixed by upgrading ssr-cache to 4.2 with LRU bound"
+    ],
+    "what_didnt_work": "Raising memory limit to 2Gi only delayed the OOM by 25 minutes.",
+    "time_to_resolve_min": 34,
+    "responders": ["David Okafor (Frontend)"],
+    "follow_ups": ["Soak test 2h on runtime upgrades before prod"]
+  },
+  {
+    "id": "INC-1097",
+    "date": "2026-11-14T22:30:00+05:30",
+    "severity": "SEV2",
+    "service": "notifier-worker",
+    "title": "Consumer lag again - malformed currency field from partner",
+    "alert": "kafka consumer group notifier-worker lag 92,000 on topic payment-events",
+    "symptoms": "Receipt emails delayed ~40 min. One notifier-worker pod crashlooping.",
+    "logs": "panic: json: cannot unmarshal number into Go struct field PaymentEvent.currency of type string\nnotifier-worker partition=3 offset=10442087 crashed, restarting",
+    "root_cause": "Same class as INC-1058: unvalidated partner webhook (currency sent as ISO numeric 356 instead of \"INR\"). Schema validation follow-up from INC-1058 not shipped yet.",
+    "resolution": [
+      "Applied INC-1058 runbook: copy poison event to payment-events.dlq",
+      "kafka-consumer-groups --group notifier-worker --topic payment-events:3 --reset-offsets --shift-by 1 --execute",
+      "Lag cleared in 9 minutes"
+    ],
+    "what_didnt_work": "N/A - runbook worked first time.",
+    "time_to_resolve_min": 21,
+    "responders": ["Priya Raman (SRE)"],
+    "follow_ups": ["Escalate webhook schema validation to P1"]
+  },
+  {
+    "id": "INC-1103",
+    "date": "2026-11-21T12:00:00+05:30",
+    "severity": "SEV2",
+    "service": "payments-api",
+    "title": "Payments API errors after pool size change in v2.38",
+    "alert": "payments-api 5xx rate 11% for 3m",
+    "symptoms": "v2.38 raised DB_POOL_MAX from 25 to 40 for a batch endpoint. Errors started 2 minutes after deploy.",
+    "logs": "ERROR payments-api pgxpool: failed to acquire connection: context deadline exceeded\npgbouncer: no more connections allowed (max_client_conn)",
+    "root_cause": "Third occurrence of the replicas x pool > pgbouncer max_client_conn pattern 12 x 40 = 480 looked safe under max_client_conn=600, but the 3 batch-worker pods also share pgbouncer (+120) and the migration/admin clients pushed the total past 600.",
+    "resolution": [
+      "Rolled back DB_POOL_MAX to 25 with a config-only redeploy (no pod restarts needed; envFrom hot reload)",
+      "Errors cleared in 2 minutes"
+    ],
+    "what_didnt_work": "N/A",
+    "time_to_resolve_min": 14,
+    "responders": ["Arjun Mehta (Payments backend)"],
+    "follow_ups": ["CI check: sum(replicas x DB_POOL_MAX) across all pgbouncer clients < max_client_conn"]
+  },
+  {
+    "id": "INC-1108",
+    "date": "2026-11-29T19:45:00+05:30",
+    "severity": "SEV3",
+    "service": "auth-service",
+    "title": "Redis session-cache memory at 92% - TTL missing on OTP keys",
+    "alert": "session-cache used_memory 92% of maxmemory",
+    "symptoms": "No user impact yet. Memory growth ~3%/day since auth-service v5.14.",
+    "logs": "redis-cli --bigkeys: otp:* 2.1M keys, 0 with TTL",
+    "root_cause": "Same pattern as INC-1049: new OTP code path stored otp:* keys with SET but without EX.",
+    "resolution": [
+      "Applied INC-1049 script: SCAN otp:* and EXPIRE 600",
+      "Hotfix v5.14.1 added EX 600",
+      "Did NOT change eviction policy (lesson from INC-1049)"
+    ],
+    "what_didnt_work": "N/A",
+    "time_to_resolve_min": 26,
+    "responders": ["David Okafor (Identity)"],
+    "follow_ups": ["Lint rule: forbid redis SET without EX in auth-service"]
+  },
+  {
+    "id": "INC-1112",
+    "date": "2026-12-05T08:10:00+05:30",
+    "severity": "SEV2",
+    "service": "ledger-db",
+    "title": "Ledger DB disk at 91% - WAL retained by abandoned replication slot",
+    "alert": "ledger-db disk usage 91% (threshold 80%)",
+    "symptoms": "Disk climbing ~4%/hour on primary. pg_wal directory at 380GB.",
+    "logs": "SELECT slot_name, active, pg_size_pretty(pg_wal_lsn_diff(pg_current_wal_lsn(), restart_lsn)) FROM pg_replication_slots;\n debezium_cdc | f | 371 GB",
+    "root_cause": "Debezium CDC connector was decommissioned but its logical replication slot was never dropped, so Postgres retained all WAL.",
+    "resolution": [
+      "Confirmed with data team that debezium_cdc is unused",
+      "SELECT pg_drop_replication_slot('debezium_cdc');",
+      "Disk dropped to 44% after checkpoint"
+    ],
+    "what_didnt_work": "Expanding the EBS volume bought time but did not stop growth.",
+    "time_to_resolve_min": 48,
+    "responders": ["Sneha Kulkarni (DBA)"],
+    "follow_ups": ["Alert on inactive replication slots retaining > 10GB"]
+  }
+]

@@ -1,0 +1,366 @@
+"""The incident-response agent.
+
+Triage flow (memory ON):
+  1. Always recall from Hindsight using the alert + log signature (guaranteed grounding).
+  2. Let the LLM call tools for more memory: `search_incident_memory` (recall) and
+     `reflect_on_history` (Hindsight reflect) - e.g. to look up a specific error string.
+  3. Produce a structured triage plan citing past incident IDs.
+
+Memory OFF runs the same model with no memories and no tools: the "before" in the demo.
+
+Function calling with open models can fail (malformed arguments, `tool_use_failed`).
+Every failure path degrades to a no-tools call over the memories already gathered, so
+the responder always gets an answer.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+import time
+from typing import Any
+
+from . import config
+from .memory import Memory, MemoryError_
+
+log = logging.getLogger("incidentmind.agent")
+
+TRIAGE_SCHEMA_HINT = """Respond with ONLY a JSON object with these keys:
+{
+  "summary": "one sentence: what is happening",
+  "likely_root_cause": "most likely cause, specific",
+  "confidence": "high" | "medium" | "low",
+  "matched_incidents": [{"id": "INC-xxxx", "why": "what matches"}],
+  "immediate_actions": ["ordered, concrete steps with exact commands where known"],
+  "avoid": ["things that did NOT work before or would make it worse"],
+  "who_to_page": ["person (role) - why"],
+  "estimated_time_to_mitigate": "e.g. 10-15 min",
+  "prevention": "one follow-up to stop this recurring"
+}"""
+
+SYSTEM_WITH_MEMORY = f"""You are IncidentMind, the on-call copilot for the {config.COMPANY} SRE team.
+You have access to the team's incident memory (Hindsight). Ground every recommendation in it:
+cite past incident IDs, reuse the exact commands that worked, warn about what did NOT work,
+and name the people who fixed similar issues. If the alert does not match anything in memory,
+say so plainly, set confidence to "low", and give a careful generic investigation plan.
+Never invent incident IDs. Use the tools if the provided memories are not enough.
+{TRIAGE_SCHEMA_HINT}"""
+
+SYSTEM_NO_MEMORY = f"""You are an on-call assistant for {config.COMPANY}. You have NO knowledge of this
+team's history, past incidents, people or runbooks. Give your best generic triage.
+matched_incidents and who_to_page must be empty lists.
+{TRIAGE_SCHEMA_HINT}"""
+
+TOOLS = [
+    {
+        "type": "function",
+        "function": {
+            "name": "search_incident_memory",
+            "description": "Search the team's incident memory (past incidents, fixes, what failed, responders). "
+            "Use specific error strings, service names or symptoms as the query.",
+            "parameters": {
+                "type": "object",
+                "properties": {"query": {"type": "string", "description": "search query"}},
+                "required": ["query"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "reflect_on_history",
+            "description": "Ask the memory system to reason across ALL past incidents, e.g. "
+            "'Has this pattern happened before and what was the lasting fix?'",
+            "parameters": {
+                "type": "object",
+                "properties": {"question": {"type": "string"}},
+                "required": ["question"],
+            },
+        },
+    },
+]
+
+
+def alert_to_text(alert: dict[str, Any]) -> str:
+    return (
+        f"[{alert.get('severity')}] {alert.get('service')}: {alert.get('title')}\n"
+        f"Alert: {alert.get('alert')}\n"
+        f"Context: {alert.get('context', '')}\n"
+        f"Logs:\n{alert.get('logs', '')}"
+    )
+
+
+def _memories_block(mems: list[Memory]) -> str:
+    if not mems:
+        return "(no relevant memories found)"
+    return "\n".join(
+        f"- [{m.document_id or 'note'} | {m.occurred or '?'} | {m.type}] {m.text}" for m in mems
+    )
+
+
+def _extract_json(text: str) -> dict[str, Any] | None:
+    if not text:
+        return None
+    text = text.strip()
+    fence = re.search(r"```(?:json)?\s*(\{.*\})\s*```", text, re.S)
+    if fence:
+        text = fence.group(1)
+    start, end = text.find("{"), text.rfind("}")
+    if start == -1 or end <= start:
+        return None
+    try:
+        return json.loads(text[start : end + 1])
+    except json.JSONDecodeError:
+        return None
+
+
+def _normalise(plan: dict[str, Any]) -> dict[str, Any]:
+    def as_list(v):
+        if v is None:
+            return []
+        return v if isinstance(v, list) else [v]
+
+    matched = []
+    for m in as_list(plan.get("matched_incidents")):
+        if isinstance(m, dict):
+            matched.append({"id": str(m.get("id", "")), "why": str(m.get("why", ""))})
+        elif isinstance(m, str):
+            matched.append({"id": m, "why": ""})
+    return {
+        "summary": str(plan.get("summary", "")),
+        "likely_root_cause": str(plan.get("likely_root_cause", "")),
+        "confidence": str(plan.get("confidence", "low")).lower(),
+        "matched_incidents": matched,
+        "immediate_actions": [str(x) for x in as_list(plan.get("immediate_actions"))],
+        "avoid": [str(x) for x in as_list(plan.get("avoid"))],
+        "who_to_page": [str(x) for x in as_list(plan.get("who_to_page"))],
+        "estimated_time_to_mitigate": str(plan.get("estimated_time_to_mitigate", "")),
+        "prevention": str(plan.get("prevention", "")),
+    }
+
+
+class IncidentAgent:
+    def __init__(self, memory):
+        self.memory = memory
+        self.groq = None
+        if config.GROQ_API_KEY:
+            from groq import Groq
+
+            self.groq = Groq(api_key=config.GROQ_API_KEY, max_retries=2)
+
+    @property
+    def llm_label(self) -> str:
+        return f"Groq · {config.GROQ_MODEL}" if self.groq else "Offline template (set GROQ_API_KEY)"
+
+    # ------------------------------------------------------------------ LLM plumbing
+
+    def _chat(self, messages, tools=None, json_mode=False):
+        kwargs: dict[str, Any] = {"model": config.GROQ_MODEL, "messages": messages, "temperature": 0.2}
+        if tools:
+            kwargs["tools"] = tools
+            kwargs["tool_choice"] = "auto"
+        if json_mode:
+            kwargs["response_format"] = {"type": "json_object"}
+        return self.groq.chat.completions.create(**kwargs)
+
+    def _run_tool(self, name: str, raw_args: str, trace: list, gathered: list[Memory]) -> str:
+        try:
+            args = json.loads(raw_args or "{}")
+        except json.JSONDecodeError:
+            trace.append({"tool": name, "error": "malformed arguments", "args": raw_args})
+            return "ERROR: arguments were not valid JSON. Call again with valid JSON."
+        try:
+            if name == "search_incident_memory":
+                q = str(args.get("query", "")).strip()
+                if not q:
+                    return "ERROR: query is required."
+                mems = self.memory.recall(q)
+                gathered.extend(m for m in mems if m.text not in {g.text for g in gathered})
+                trace.append({"tool": name, "args": {"query": q}, "results": len(mems)})
+                return _memories_block(mems)
+            if name == "reflect_on_history":
+                q = str(args.get("question", "")).strip()
+                if not q:
+                    return "ERROR: question is required."
+                answer = self.memory.reflect(q)
+                trace.append({"tool": name, "args": {"question": q}, "answer": answer})
+                return answer or "(no answer)"
+        except MemoryError_ as exc:
+            trace.append({"tool": name, "error": str(exc)})
+            return f"ERROR: memory unavailable ({exc}). Continue with what you have."
+        trace.append({"tool": name, "error": "unknown tool"})
+        return f"ERROR: unknown tool {name}. Available: search_incident_memory, reflect_on_history."
+
+    def _final_json(self, system: str, user: str) -> dict[str, Any]:
+        """No-tools JSON call: the reliable last step / fallback."""
+        resp = self._chat(
+            [{"role": "system", "content": system}, {"role": "user", "content": user}], json_mode=True
+        )
+        plan = _extract_json(resp.choices[0].message.content or "")
+        if plan is None:
+            raise ValueError("model did not return JSON")
+        return plan
+
+    # ------------------------------------------------------------------ public API
+
+    def triage(self, alert: dict[str, Any], use_memory: bool = True) -> dict[str, Any]:
+        t0 = time.time()
+        trace: list[dict[str, Any]] = []
+        gathered: list[Memory] = []
+        notes: list[str] = []
+        alert_text = alert_to_text(alert)
+
+        if use_memory:
+            try:
+                gathered = self.memory.recall(alert_text)
+                trace.append({"tool": "recall (automatic)", "args": {"query": alert.get("title")}, "results": len(gathered)})
+            except MemoryError_ as exc:
+                notes.append(str(exc))
+                trace.append({"tool": "recall (automatic)", "error": str(exc)})
+
+        if not self.groq:
+            plan = self._offline_plan(alert, gathered if use_memory else [])
+            notes.append("LLM offline: plan assembled from memory without a model.")
+        elif not use_memory:
+            plan = self._final_json(SYSTEM_NO_MEMORY, f"New alert:\n{alert_text}")
+        else:
+            plan = self._agent_loop(alert_text, gathered, trace, notes)
+
+        result = _normalise(plan)
+        if not use_memory:
+            result["matched_incidents"], result["who_to_page"] = [], []
+        return {
+            "plan": result,
+            "memories": [m.to_dict() for m in gathered],
+            "trace": trace,
+            "notes": notes,
+            "elapsed_s": round(time.time() - t0, 1),
+            "use_memory": use_memory,
+        }
+
+    def _agent_loop(self, alert_text: str, gathered: list[Memory], trace: list, notes: list) -> dict[str, Any]:
+        messages: list[dict[str, Any]] = [
+            {"role": "system", "content": SYSTEM_WITH_MEMORY},
+            {
+                "role": "user",
+                "content": f"New alert:\n{alert_text}\n\nMemories recalled for this alert:\n{_memories_block(gathered)}",
+            },
+        ]
+        for _round in range(3):
+            try:
+                resp = self._chat(messages, tools=TOOLS)
+            except Exception as exc:  # e.g. groq BadRequestError code=tool_use_failed
+                notes.append(f"Tool calling failed ({type(exc).__name__}); answered from recalled memories.")
+                log.warning("tool loop error: %s", exc)
+                break
+            msg = resp.choices[0].message
+            if not msg.tool_calls:
+                plan = _extract_json(msg.content or "")
+                if plan:
+                    return plan
+                notes.append("Model reply was not JSON; re-asked in JSON mode.")
+                break
+            messages.append(
+                {
+                    "role": "assistant",
+                    "content": msg.content or "",
+                    "tool_calls": [
+                        {"id": tc.id, "type": "function", "function": {"name": tc.function.name, "arguments": tc.function.arguments}}
+                        for tc in msg.tool_calls
+                    ],
+                }
+            )
+            for tc in msg.tool_calls:
+                output = self._run_tool(tc.function.name, tc.function.arguments, trace, gathered)
+                messages.append({"role": "tool", "tool_call_id": tc.id, "content": output[:6000]})
+
+        # Fallback / final: single JSON-mode call over everything gathered so far.
+        tool_findings = "\n".join(
+            f"- {t['tool']}: {t.get('answer', '')}" for t in trace if t.get("answer")
+        )
+        user = (
+            f"New alert:\n{alert_text}\n\nMemories:\n{_memories_block(gathered)}"
+            + (f"\n\nInsights from memory reflection:\n{tool_findings}" if tool_findings else "")
+        )
+        return self._final_json(SYSTEM_WITH_MEMORY, user)
+
+    def _offline_plan(self, alert: dict[str, Any], mems: list[Memory]) -> dict[str, Any]:
+        if not mems:
+            return {
+                "summary": alert.get("title", ""),
+                "likely_root_cause": "Unknown - no model and no memory available.",
+                "confidence": "low",
+                "immediate_actions": [
+                    "Check recent deploys and config changes for the service",
+                    "Compare error rate with traffic and dependency health",
+                    "Roll back the most recent change if it correlates",
+                ],
+                "avoid": [],
+            }
+        top = mems[0]
+        ids = []
+        for m in mems:
+            if m.document_id and m.document_id not in ids:
+                ids.append(m.document_id)
+        return {
+            "summary": alert.get("title", ""),
+            "likely_root_cause": f"Similar to {top.document_id}: {top.text[:300]}",
+            "confidence": "medium",
+            "matched_incidents": [{"id": i, "why": "recalled from memory"} for i in ids[:3]],
+            "immediate_actions": [m.text[:240] for m in mems[:3]],
+        }
+
+    def ask(self, alert: dict[str, Any], question: str) -> dict[str, Any]:
+        """Free-form follow-up question during an incident, grounded in memory."""
+        try:
+            mems = self.memory.recall(f"{question}\n{alert.get('service')} {alert.get('title')}")
+        except MemoryError_ as exc:
+            return {"answer": f"Memory unavailable: {exc}", "memories": []}
+        if not self.groq:
+            return {"answer": self.memory.reflect(question), "memories": [m.to_dict() for m in mems]}
+        resp = self._chat(
+            [
+                {
+                    "role": "system",
+                    "content": f"You are IncidentMind, on-call copilot for {config.COMPANY}. Answer briefly and "
+                    "concretely using the team memories below; cite incident IDs. If memory does not cover it, say so.",
+                },
+                {
+                    "role": "user",
+                    "content": f"Current alert:\n{alert_to_text(alert)}\n\nMemories:\n{_memories_block(mems)}\n\nQuestion: {question}",
+                },
+            ]
+        )
+        return {"answer": resp.choices[0].message.content or "", "memories": [m.to_dict() for m in mems]}
+
+    def resolve(self, alert: dict[str, Any], resolution: dict[str, Any]) -> str:
+        """Retain how this incident was actually resolved - this is how the agent learns."""
+        helpful = resolution.get("agent_helpful")
+        verdict = {True: "WAS helpful", False: "was NOT helpful"}.get(helpful, "was not rated")
+        content = (
+            f"Incident {alert['id']} ({alert.get('severity')}) on service {alert.get('service')}: {alert.get('title')}.\n"
+            f"Alert that fired: {alert.get('alert')}\n"
+            f"Key log lines / error signature: {alert.get('logs', '')}\n"
+            f"Root cause: {resolution.get('root_cause', '').strip() or 'not recorded'}\n"
+            f"How it was fixed: {resolution.get('fix', '').strip() or 'not recorded'}\n"
+            f"What did NOT work: {resolution.get('didnt_work', '').strip() or 'N/A'}\n"
+            f"Time to resolve: {resolution.get('minutes', '?')} minutes.\n"
+            f"Responders: {resolution.get('responder', '').strip() or 'unknown'}\n"
+            f"IncidentMind's triage suggestion {verdict} for this incident."
+            + (f" Responder feedback: {resolution['feedback'].strip()}" if resolution.get("feedback", "").strip() else "")
+        )
+        self.memory.retain_note(
+            content,
+            context="production incident resolution and responder feedback",
+            document_id=alert["id"],
+            tags=[f"service:{alert.get('service')}", "resolution"],
+        )
+        return content
+
+    def patterns(self) -> str:
+        return self.memory.reflect(
+            "Looking across all past incidents: which failure patterns keep recurring, on which services, "
+            "how did time-to-resolve change on repeat occurrences, and which single preventive fix would "
+            "remove the most future pages? Be specific and cite incident IDs."
+        )
