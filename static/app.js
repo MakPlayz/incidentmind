@@ -5,9 +5,11 @@ const state = { alerts: [], current: null, busy: false };
 const esc = (s) =>
   String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
-// Minimal, safe markdown: escape first, then bold / inline code.
+// Minimal, safe markdown: escape first, then headings / bullets / bold / inline code.
 const md = (s) =>
   esc(s)
+    .replace(/^#{1,6}\s+(.+)$/gm, '<span class="md-h">$1</span>')
+    .replace(/^(\s*)[-*]\s+/gm, "$1• ")
     .replace(/\*\*(.+?)\*\*/g, "<b>$1</b>")
     .replace(/`([^`\n]+)`/g, "<code>$1</code>");
 
@@ -135,7 +137,7 @@ function renderMemories(mems) {
   $("mem-hint").textContent = "Nothing relevant in memory. This looks like a new kind of incident.";
   ul.innerHTML = mems
     .map(
-      (m, i) => `<li style="animation-delay:${i * 40}ms"><div class="mh"><span class="mdoc">${esc(m.document_id || "note")}</span>
+      (m, i) => `<li style="animation-delay:${i * 40}ms"><div class="mh"><span class="mdoc">${esc(m.document_id || (m.type === "observation" ? "insight" : "note"))}</span>
         <span class="mtype">${esc(m.type)}</span><span class="mdate">${esc(m.occurred || "")}</span></div>
         <div class="mtext">${esc(m.text)}</div></li>`
     )

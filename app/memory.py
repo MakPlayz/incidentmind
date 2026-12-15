@@ -157,13 +157,14 @@ class HindsightMemory:
         except Exception as exc:
             raise MemoryError_(f"Hindsight retain failed: {exc}") from exc
 
-    def recall(self, query: str, max_tokens: int = 2048) -> list[Memory]:
+    def recall(self, query: str, max_tokens: int = 2048, limit: int = 12) -> list[Memory]:
         try:
             resp = self.client.recall(bank_id=self.bank_id, query=query, max_tokens=max_tokens, budget="mid")
         except Exception as exc:
             raise MemoryError_(f"Hindsight recall failed: {exc}") from exc
         out = []
-        for r in resp.results or []:
+        # Results come back ranked; keep the top facts so the prompt and the panel stay focused.
+        for r in (resp.results or [])[:limit]:
             occurred = r.occurred_start or r.mentioned_at
             out.append(
                 Memory(

@@ -95,7 +95,7 @@ def _memories_block(mems: list[Memory]) -> str:
     if not mems:
         return "(no relevant memories found)"
     return "\n".join(
-        f"- [{m.document_id or 'note'} | {m.occurred or '?'} | {m.type}] {m.text}" for m in mems
+        f"- [{m.document_id or 'consolidated insight'} | {m.occurred or '?'} | {m.type}] {m.text}" for m in mems
     )
 
 

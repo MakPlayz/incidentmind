@@ -193,3 +193,5 @@ dialog h2 { margin-bottom: 12px; }
   .memory { grid-column: 1 / -1; border-left: 0; border-top: 1px solid var(--line); }
   .compare { grid-template-columns: 1fr; }
 }
+
+.md-h { display: block; font-weight: 600; color: var(--accent); margin-top: 6px; }
