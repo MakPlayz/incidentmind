@@ -3,108 +3,108 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>IncidentMind · on-call copilot with memory</title>
+  <title>IncidentMind: on-call copilot with memory</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@75..100,400..800&family=JetBrains+Mono:wght@400;600&display=swap">
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
   <header class="topbar">
     <div class="brand">
-      <span class="logo">◆</span>
-      <div>
-        <h1>IncidentMind</h1>
-        <p class="tag">On-call copilot that remembers every incident</p>
-      </div>
+      <svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><path d="M4 22h5l3-9 4 14 4-20 3 15h5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <h1>IncidentMind</h1>
     </div>
     <div class="status" id="status">
-      <span class="pill" id="pill-memory">Memory: …</span>
-      <span class="pill" id="pill-llm">LLM: …</span>
+      <span class="link" id="pill-memory"><i></i><span>Memory…</span></span>
+      <span class="link" id="pill-llm"><i></i><span>Model…</span></span>
     </div>
     <div class="actions">
-      <button class="btn ghost" id="btn-seed" title="Retain 15 past postmortems into Hindsight">Load team history</button>
-      <button class="btn ghost" id="btn-patterns" title="Hindsight reflect across all incidents">Team patterns</button>
+      <button class="btn quiet" id="btn-seed" title="Retain 15 past postmortems into Hindsight">Load team history</button>
+      <button class="btn quiet" id="btn-patterns" title="Hindsight reflects across every incident">Team patterns</button>
     </div>
   </header>
 
   <main class="layout">
-    <!-- Alert queue -->
-    <aside class="col queue">
+    <aside class="col queue" aria-label="Alerts and history">
       <div class="col-head">
-        <h2>Firing alerts</h2>
-        <button class="btn small" id="btn-new-alert">+ New</button>
+        <h2>Firing now</h2>
+        <button class="btn tiny" id="btn-new-alert">Add alert</button>
       </div>
       <ul id="alert-list" class="alert-list"></ul>
 
-      <div class="col-head"><h2>Incident history</h2></div>
+      <div class="col-head history-head">
+        <h2>Past incidents</h2>
+        <span class="hint">time to fix</span>
+      </div>
       <ul id="history-list" class="history-list"></ul>
     </aside>
 
-    <!-- Workspace -->
     <section class="col workspace" id="workspace">
       <div class="empty" id="empty">
-        <h2>Pick a firing alert</h2>
-        <p>IncidentMind recalls how your team fixed similar incidents, what didn't work, and who to page,
-          then learns from how you resolve this one.</p>
+        <p class="empty-lead">Pick an alert on the left.</p>
+        <p>IncidentMind looks up how your team fixed incidents like it, what didn't work and who fixed it, then learns from how you resolve this one.</p>
         <ol>
-          <li><b>Load team history</b> to retain 15 past postmortems into Hindsight.</li>
-          <li>Select an alert and press <b>Triage</b>: compare a generic answer with one grounded in memory.</li>
-          <li><b>Resolve</b> it: the fix is retained, so the next similar incident is faster.</li>
+          <li><b>Load team history</b> to give Hindsight your 15 past postmortems.</li>
+          <li>Open an alert and press <b>Triage</b> to see a generic answer next to one from your team's memory.</li>
+          <li><b>Resolve</b> it. The fix is retained, so the next alert like it gets it.</li>
         </ol>
       </div>
 
       <div id="incident" hidden>
-        <div class="alert-card">
+        <article class="alert-card" id="alert-card">
           <div class="alert-meta">
             <span class="sev" id="inc-sev"></span>
             <span class="svc" id="inc-svc"></span>
-            <span class="muted" id="inc-id"></span>
-            <span class="muted" id="inc-time"></span>
+            <span class="aid" id="inc-id"></span>
+            <time id="inc-time"></time>
           </div>
           <h2 id="inc-title"></h2>
-          <p id="inc-alert" class="mono-line"></p>
+          <p id="inc-alert" class="signal"></p>
           <p id="inc-context" class="context"></p>
           <pre id="inc-logs" class="logs"></pre>
           <div class="row">
             <button class="btn primary" id="btn-triage">Triage</button>
-            <label class="check"><input type="checkbox" id="chk-compare" checked> Compare with a no-memory answer</label>
+            <label class="check"><input type="checkbox" id="chk-compare" checked> Also show the answer without memory</label>
           </div>
-        </div>
+        </article>
 
         <div class="compare" id="compare" hidden>
-          <div class="plan-col" id="col-nomem">
-            <div class="plan-head nomem"><span>Without memory</span><small>same model, no history</small></div>
+          <section class="plan-col nomem" id="col-nomem">
+            <header class="plan-head"><h3>Without memory</h3><span>same model, no history</span></header>
             <div class="plan" id="plan-nomem"></div>
-          </div>
-          <div class="plan-col" id="col-mem">
-            <div class="plan-head mem"><span>With Hindsight memory</span><small id="mem-meta"></small></div>
+          </section>
+          <section class="plan-col mem" id="col-mem">
+            <header class="plan-head"><h3>From your team's memory</h3><span id="mem-meta"></span></header>
             <div class="plan" id="plan-mem"></div>
-          </div>
+          </section>
         </div>
 
         <details class="trace" id="trace-box" hidden>
-          <summary>Agent trace: memory calls</summary>
+          <summary>What the agent looked up</summary>
           <ul id="trace"></ul>
         </details>
 
-        <div class="panel" id="ask-panel" hidden>
+        <section class="panel" id="ask-panel" hidden>
           <h3>Ask about this incident</h3>
           <form id="ask-form" class="ask-row">
-            <input id="ask-input" placeholder="e.g. What exact command did we use to skip the poison message last time?" autocomplete="off">
+            <input id="ask-input" placeholder="What command did we use to skip the poison message last time?" autocomplete="off" aria-label="Question">
             <button class="btn">Ask</button>
           </form>
           <div id="ask-answer" class="answer"></div>
-        </div>
+        </section>
 
-        <div class="panel resolve" id="resolve-panel" hidden>
-          <h3>Resolve &amp; teach IncidentMind</h3>
-          <p class="muted">What actually happened is retained in Hindsight. The next similar alert will use it.</p>
+        <section class="panel resolve" id="resolve-panel" hidden>
+          <h3>Resolve and teach IncidentMind</h3>
+          <p class="muted">What really happened is retained in Hindsight, and the next alert like this one will use it.</p>
           <form id="resolve-form">
             <label>Root cause<textarea name="root_cause" rows="2"></textarea></label>
-            <label>What fixed it *<textarea name="fix" rows="2" required></textarea></label>
+            <label>What fixed it<textarea name="fix" rows="2" required></textarea></label>
             <label>What didn't work<textarea name="didnt_work" rows="1"></textarea></label>
             <div class="grid3">
               <label>Minutes to resolve<input name="minutes" type="number" min="0" value="15"></label>
-              <label>Responder<input name="responder" placeholder="Name (role)"></label>
-              <label>Was the triage helpful?
+              <label>Responder<input name="responder" placeholder="Name (team)"></label>
+              <label>Did the triage help?
                 <select name="agent_helpful">
                   <option value="">Not rated</option>
                   <option value="true">Yes</option>
@@ -112,51 +112,50 @@
                 </select>
               </label>
             </div>
-            <label>Feedback for the agent<input name="feedback" placeholder="e.g. Step 2 was the one that mattered"></label>
-            <button class="btn primary">Resolve &amp; retain</button>
+            <label>Feedback for the agent<input name="feedback" placeholder="Step 2 was the one that mattered"></label>
+            <button class="btn primary">Resolve and retain</button>
           </form>
           <div id="resolve-out" class="answer"></div>
-        </div>
+        </section>
       </div>
     </section>
 
-    <!-- Memory panel -->
-    <aside class="col memory">
+    <aside class="col memory" aria-label="Recalled memories">
       <div class="col-head">
-        <h2>Recalled memories</h2>
-        <span class="muted" id="mem-count"></span>
+        <h2>Team memory</h2>
+        <span class="hint" id="mem-count"></span>
       </div>
-      <p class="muted small-note" id="mem-hint">Memories Hindsight recalls for the selected alert appear here.</p>
+      <p class="mem-hint" id="mem-hint">What Hindsight recalls for the open alert shows up here, with the incident it came from.</p>
       <ul id="memory-list" class="memory-list"></ul>
     </aside>
   </main>
 
-  <!-- Modals -->
   <dialog id="dlg-patterns">
-    <h2>Team patterns <small class="muted">Hindsight reflect across every incident</small></h2>
+    <h2>Team patterns</h2>
+    <p class="muted dlg-sub">Hindsight reflecting across every incident it remembers.</p>
     <div id="patterns-body" class="answer"></div>
     <form method="dialog"><button class="btn">Close</button></form>
   </dialog>
 
   <dialog id="dlg-alert">
-    <h2>New alert</h2>
+    <h2>Add an alert</h2>
     <form id="alert-form">
       <div class="grid3">
-        <label>Service *<input name="service" required placeholder="payments-api"></label>
+        <label>Service<input name="service" required placeholder="payments-api"></label>
         <label>Severity<select name="severity"><option>SEV1</option><option selected>SEV2</option><option>SEV3</option></select></label>
       </div>
-      <label>Title *<input name="title" required></label>
+      <label>Title<input name="title" required></label>
       <label>Alert text<input name="alert"></label>
       <label>Context<textarea name="context" rows="2"></textarea></label>
       <label>Logs<textarea name="logs" rows="4" class="mono"></textarea></label>
       <div class="row">
         <button class="btn primary">Add alert</button>
-        <button class="btn ghost" type="button" id="btn-cancel-alert">Cancel</button>
+        <button class="btn quiet" type="button" id="btn-cancel-alert">Cancel</button>
       </div>
     </form>
   </dialog>
 
-  <div class="toast" id="toast" hidden></div>
+  <div class="toast" id="toast" role="status" hidden></div>
   <script src="/static/app.js"></script>
 </body>
 </html>
