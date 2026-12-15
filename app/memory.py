@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
@@ -94,6 +95,31 @@ def _parse_ts(value: str | None) -> datetime | None:
 # Hindsight backend
 # --------------------------------------------------------------------------- #
 
+class _OneThread:
+    """Make every client call on one dedicated thread.
+
+    The sync Hindsight client runs each call on the calling thread's event loop, but its
+    aiohttp session stays bound to the loop it was first used on. FastAPI serves requests
+    from a thread pool, so a call from any other thread fails with "Timeout context manager
+    should be used inside a task". Creating the client and making every call on a single
+    worker thread keeps one loop; calls queue (each takes ~2 s).
+    """
+
+    def __init__(self, factory):
+        self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="hindsight")
+        self._client = self._pool.submit(factory).result()
+
+    def __getattr__(self, name):
+        attr = getattr(self._client, name)
+        if not callable(attr):
+            return attr
+
+        def call(*args, **kwargs):
+            return self._pool.submit(attr, *args, **kwargs).result()
+
+        return call
+
+
 class HindsightMemory:
     backend = "hindsight"
 
@@ -101,7 +127,7 @@ class HindsightMemory:
         from hindsight_client import Hindsight  # imported lazily so the fallback works without it
 
         self.bank_id = bank_id
-        self.client = Hindsight(base_url=base_url, api_key=api_key, timeout=120.0)
+        self.client = _OneThread(lambda: Hindsight(base_url=base_url, api_key=api_key, timeout=120.0))
         self._bank_ready = False
 
     def label(self) -> str:
