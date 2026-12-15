@@ -166,12 +166,16 @@ class HindsightMemory:
         # Results come back ranked; keep the top facts so the prompt and the panel stay focused.
         for r in (resp.results or [])[:limit]:
             occurred = r.occurred_start or r.mentioned_at
+            service = (r.metadata or {}).get("service") or next(
+                (t.split(":", 1)[1] for t in (r.tags or []) if t.startswith("service:")), None
+            )
             out.append(
                 Memory(
                     text=r.text,
                     type=r.type or "world",
                     document_id=r.document_id,
                     occurred=str(occurred)[:10] if occurred else None,
+                    meta={"service": service} if service else {},
                 )
             )
         return out
@@ -218,19 +222,22 @@ class LocalMemory:
     def _save(self) -> None:
         self.path.write_text(json.dumps(self.docs, indent=1), encoding="utf-8")
 
-    def _upsert(self, doc_id: str, text: str, occurred: str | None, type_: str) -> None:
+    def _upsert(self, doc_id: str, text: str, occurred: str | None, type_: str, service: str | None) -> None:
         self.docs = [d for d in self.docs if d["document_id"] != doc_id]
-        self.docs.append({"document_id": doc_id, "text": text, "occurred": occurred, "type": type_})
+        self.docs.append(
+            {"document_id": doc_id, "text": text, "occurred": occurred, "type": type_, "service": service}
+        )
 
     def retain_incidents(self, incidents: list[dict[str, Any]], wait: bool = False) -> dict[str, Any]:
         for inc in incidents:
             ts = inc.get("date") or inc.get("fired_at")
-            self._upsert(inc["id"], incident_to_text(inc), ts[:10] if ts else None, "world")
+            self._upsert(inc["id"], incident_to_text(inc), ts[:10] if ts else None, "world", inc["service"])
         self._save()
         return {"items": len(incidents), "async": False}
 
     def retain_note(self, content: str, context: str, document_id: str, tags: list[str]) -> None:
-        self._upsert(document_id, content, datetime.now().date().isoformat(), "experience")
+        service = next((t.split(":", 1)[1] for t in tags if t.startswith("service:")), None)
+        self._upsert(document_id, content, datetime.now().date().isoformat(), "experience", service)
         self._save()
 
     def recall(self, query: str, max_tokens: int = 2048) -> list[Memory]:
@@ -242,7 +249,8 @@ class LocalMemory:
                 scored.append((overlap, d))
         scored.sort(key=lambda x: -x[0])
         return [
-            Memory(text=d["text"], type=d["type"], document_id=d["document_id"], occurred=d["occurred"], score=s)
+            Memory(text=d["text"], type=d["type"], document_id=d["document_id"], occurred=d["occurred"], score=s,
+                   meta={"service": d["service"]} if d.get("service") else {})
             for s, d in scored[:6]
         ]
 

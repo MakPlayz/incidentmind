@@ -37,7 +37,11 @@ TRIAGE_SCHEMA_HINT = """Respond with ONLY a JSON object with these keys:
   "who_to_page": ["person (role) - why"],
   "estimated_time_to_mitigate": "e.g. 10-15 min",
   "prevention": "one follow-up to stop this recurring"
-}"""
+}
+Rules for immediate_actions: 3-6 items, ordered least-disruptive first. Each item is ONE line in the
+form "Plain-English step: `exact command`" (the command part is optional). No markdown code fences,
+no numbering, no multi-line scripts. Never put destructive steps (force-deleting pods, deleting data or
+indexes, flushing caches) in immediate_actions unless memory shows that exact step fixed this exact issue."""
 
 SYSTEM_WITH_MEMORY = f"""You are IncidentMind, the on-call copilot for the {config.COMPANY} SRE team.
 You have access to the team's incident memory (Hindsight). Ground every recommendation in it:
@@ -45,6 +49,13 @@ cite past incident IDs, reuse the exact commands that worked, warn about what di
 and name the people who fixed similar issues. If the alert does not match anything in memory,
 say so plainly, set confidence to "low", and give a careful generic investigation plan.
 Never invent incident IDs. Use the tools if the provided memories are not enough.
+matched_incidents: only past incidents with the same service/technology or the same failure mechanism.
+A shared generic symptom (e.g. "disk full", "5xx") on a different system is NOT a match: never apply
+another system's commands (e.g. Postgres fixes to OpenSearch). With no true match, leave it empty and
+set confidence to "low".
+who_to_page: ONLY people whose names appear in the memories, with the role and incident shown there
+(e.g. "David Okafor (Identity) - fixed INC-1049"). Never invent names or roles. If no responder in
+memory fits, name the owning team by role instead (e.g. "search-service owner").
 {TRIAGE_SCHEMA_HINT}"""
 
 SYSTEM_NO_MEMORY = f"""You are an on-call assistant for {config.COMPANY}. You have NO knowledge of this
@@ -115,6 +126,36 @@ def _extract_json(text: str) -> dict[str, Any] | None:
         return None
 
 
+_FENCE = re.compile(r"^\s*`{3}\w*\s*$")
+_NUMBERING = re.compile(r"^\s*(?:\d+[.)]|[-*•])\s+")
+_NAME = re.compile(r"^\s*([A-Z][a-z]+(?:\s+[A-Z][a-z]+)+)")
+
+
+def _clean_actions(items: list[str]) -> list[str]:
+    """Drop stray code fences / numbering the model sometimes emits as separate list items."""
+    out = []
+    for item in items:
+        if _FENCE.match(item) or not item.strip():
+            continue
+        out.append(_NUMBERING.sub("", item.strip()).strip())
+    return [x for x in out if x]
+
+
+def _grounded_people(entries: list[str], memory_text: str) -> list[str]:
+    """Keep a who_to_page entry only if the person it names appears in the recalled memories.
+
+    Role-only entries ("search-service owner") have no leading proper name and are kept.
+    """
+    kept = []
+    for e in entries:
+        m = _NAME.match(e)
+        if m and m.group(1) not in memory_text:
+            log.info("dropped ungrounded person: %s", e)
+            continue
+        kept.append(e)
+    return kept
+
+
 def _normalise(plan: dict[str, Any]) -> dict[str, Any]:
     def as_list(v):
         if v is None:
@@ -132,7 +173,7 @@ def _normalise(plan: dict[str, Any]) -> dict[str, Any]:
         "likely_root_cause": str(plan.get("likely_root_cause", "")),
         "confidence": str(plan.get("confidence", "low")).lower(),
         "matched_incidents": matched,
-        "immediate_actions": [str(x) for x in as_list(plan.get("immediate_actions"))],
+        "immediate_actions": _clean_actions([str(x) for x in as_list(plan.get("immediate_actions"))]),
         "avoid": [str(x) for x in as_list(plan.get("avoid"))],
         "who_to_page": [str(x) for x in as_list(plan.get("who_to_page"))],
         "estimated_time_to_mitigate": str(plan.get("estimated_time_to_mitigate", "")),
@@ -147,7 +188,8 @@ class IncidentAgent:
         if config.GROQ_API_KEY:
             from groq import Groq
 
-            self.groq = Groq(api_key=config.GROQ_API_KEY, max_retries=2)
+            # Groq's free tier allows 8k tokens/min; the SDK backs off on 429 using Retry-After.
+            self.groq = Groq(api_key=config.GROQ_API_KEY, max_retries=5)
 
     @property
     def llm_label(self) -> str:
@@ -230,6 +272,30 @@ class IncidentAgent:
         result = _normalise(plan)
         if not use_memory:
             result["matched_incidents"], result["who_to_page"] = [], []
+        else:
+            memory_text = "\n".join(m.text for m in gathered)
+            result["who_to_page"] = _grounded_people(result["who_to_page"], memory_text)
+            # Drop incident IDs the model cited that memory never returned.
+            known = {m.document_id for m in gathered if m.document_id} | set(re.findall(r"INC-\d+", memory_text))
+            matched = [m for m in result["matched_incidents"] if m["id"] in known]
+            # A precedent must be on the same service: a shared symptom ("disk full") on another
+            # system is not a match, and its fix (e.g. Postgres commands) would mislead the responder.
+            doc_service = {m.document_id: m.meta.get("service") for m in gathered if m.document_id}
+            svc = alert.get("service")
+            cross = [m for m in matched if doc_service.get(m["id"]) not in (None, svc)]
+            matched = [m for m in matched if m not in cross]
+            result["matched_incidents"] = matched
+            if cross:
+                notes.append(
+                    "Set aside look-alike incidents on other services: " + ", ".join(m["id"] for m in cross)
+                )
+            if not matched:
+                # No precedent: be honest about confidence, and don't claim anyone has fixed this before.
+                if result["confidence"] != "low":
+                    result["confidence"] = "low"
+                result["who_to_page"] = [p for p in result["who_to_page"] if not _NAME.match(p)] or [
+                    f"{svc} owner on-call"
+                ]
         return {
             "plan": result,
             "memories": [m.to_dict() for m in gathered],

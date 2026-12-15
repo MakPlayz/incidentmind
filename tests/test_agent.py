@@ -115,3 +115,27 @@ def test_incident_text_contains_key_fields():
     t = incident_to_text(PAST[0])
     for s in ("INC-1042", "Root cause", "What did NOT work", "Responders"):
         assert s in t
+
+
+def test_ungrounded_people_and_ids_are_dropped(tmp_path):
+    plan = dict(PLAN, who_to_page=["Priya Raman (SRE) - fixed INC-1042", "Alex Chen (Redis lead)", "payments-api owner"],
+                matched_incidents=[{"id": "INC-1042", "why": "x"}, {"id": "INC-9999", "why": "made up"}],
+                immediate_actions=["```bash", "1. Roll back DB_POOL_MAX: `kubectl set env x`", "```", "- check pgbouncer SHOW POOLS"])
+    agent = make_agent(tmp_path, [msg(content=json.dumps(plan))])
+    p = agent.triage(ALERTS["ALERT-2207"])["plan"]
+    assert p["who_to_page"] == ["Priya Raman (SRE) - fixed INC-1042", "payments-api owner"]
+    assert [m["id"] for m in p["matched_incidents"]] == ["INC-1042"]
+    assert p["immediate_actions"] == ["Roll back DB_POOL_MAX: `kubectl set env x`", "check pgbouncer SHOW POOLS"]
+
+
+def test_cross_service_match_is_set_aside(tmp_path):
+    # Model claims the Postgres disk incident (ledger-db) matches an OpenSearch alert.
+    plan = dict(PLAN, confidence="medium", matched_incidents=[{"id": "INC-1112", "why": "disk full"}],
+                who_to_page=["Sneha Kulkarni (DBA) - fixed INC-1112"])
+    agent = make_agent(tmp_path, [msg(content=json.dumps(plan))])
+    agent.memory.recall = lambda q, **k: [m for m in LocalMemory.recall(agent.memory, "INC-1112 ledger-db disk WAL replication slot")]
+    r = agent.triage(ALERTS["ALERT-2224"])
+    p = r["plan"]
+    assert p["matched_incidents"] == [] and p["confidence"] == "low"
+    assert p["who_to_page"] == ["search-service owner on-call"]
+    assert any("INC-1112" in n for n in r["notes"])
