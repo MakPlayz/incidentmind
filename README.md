@@ -37,12 +37,15 @@ The bundled history shows the learning curve this produces: repeat incidents dro
 |---|---|---|
 | `create_bank` (with `mission` and `disposition`) | `app/memory.py` `ensure_bank` | One bank per team (`kestrelpay-sre`). The mission tells Hindsight what to extract: error signatures, root causes, commands, failed attempts, responders. |
 | `retain_batch` | **Load team history** button → `/api/seed` | Retains 15 realistic postmortems with their **real timestamps** (Aug–Dec 2026), `document_id` = incident ID, and `service:*` tags. |
-| `recall` | Every triage (automatic), plus the `search_incident_memory` tool | Multi-strategy retrieval (semantic, keyword, graph and temporal) over the alert text and log signature. The recalled memories appear live in the right-hand panel. |
-| `reflect` | `reflect_on_history` tool, plus the **Team patterns** button | Hindsight reasons across *all* incidents, e.g. "which failure patterns keep recurring and what single fix would remove the most pages?" |
+| `recall` | Every chat turn and every triage (automatic), plus the `search_incident_memory` tool | Multi-strategy retrieval (semantic, keyword, graph and temporal). The memories behind each answer appear under **Sources**, one card per past incident. |
+| `reflect` | `reflect_on_history` tool, plus the **What keeps breaking?** question in the chat | Hindsight reasons across *all* incidents, e.g. "which failure patterns keep recurring and what single fix would remove the most pages?" |
 | `retain` | **Resolve & retain** → `/api/resolve` | The actual fix, what didn't work, time to resolve, and whether the agent's triage was helpful are stored as new experience. This is how the agent learns. |
 
-The **"Compare with a no-memory answer"** toggle runs the same model, with the same prompt shape, side
-by side with and without memory. That makes Hindsight's contribution directly visible.
+The home screen is a **chat about any past incident** (`POST /api/chat`): each turn recalls from
+Hindsight, then makes one grounded model call with the memories and the last six turns, and every
+incident ID it cites links to its source card. On an alert, **Compare with no memory** runs the same
+model, with the same prompt shape, without history, beside the memory answer. That makes Hindsight's
+contribution directly visible.
 
 ## Architecture
 
@@ -106,6 +109,7 @@ Open http://localhost:8000 → **Load team history** → pick an alert → **Tri
 ```bash
 pip install pytest
 pytest -q
+node --test "tests/js/*.test.mjs"   # page logic: sources, suggestions, routing
 ```
 
 ## Data
@@ -118,12 +122,12 @@ incident. All data is synthetic.
 
 ## Demo script (for the video)
 
-1. Start with **no history loaded**. Triage `ALERT-2207`: both columns are generic. "This is every AI assistant today."
+1. Start with **no history loaded**. The chat says team memory is empty, and triage on `ALERT-2207` is generic. "This is every AI assistant today."
 2. Click **Load team history**: 15 postmortems from the last four months are retained into Hindsight.
 3. Triage `ALERT-2207` again: matched INC-1042/1067/1103, exact fix, "don't rolling-restart", who to page.
-   Point at the recalled memories in the right-hand panel and at the agent trace.
+   Point at the Sources cards and the agent trace, then press **Compare with no memory**.
 4. `ALERT-2219` (synthetic check): memory recalls INC-1061, the vendor DNS false alarm. "Check RUM before paging anyone."
 5. `ALERT-2224` (OpenSearch): no precedent, so confidence is *low*. Resolve it with the real fix, then add a
-   **+ New** alert with the same symptoms: it now recalls the fix you just taught it.
-6. Click **Team patterns**: Hindsight `reflect` summarises the recurring failure modes and the
-   preventive fix with the most impact.
+   **Add alert** with the same symptoms: it now recalls the fix you just taught it.
+6. Back on **Chat**, ask "What keeps breaking?": Hindsight `reflect` summarises the recurring failure
+   modes. Follow up with "Who knows payments-api?", or click any past incident to ask how it was fixed.

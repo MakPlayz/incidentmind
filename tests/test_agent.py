@@ -191,3 +191,10 @@ def test_chat_with_empty_memory(tmp_path):
 def test_chat_needs_a_question_last(tmp_path):
     with pytest.raises(ValueError):
         make_agent(tmp_path, []).chat([{"role": "assistant", "content": "hi"}])
+
+
+def test_chat_reads_ids_the_model_writes_with_odd_hyphens(tmp_path):
+    agent = make_agent(tmp_path, [msg(content="We raised the pool (INC‑1067) 【INC-1067 | experience】.")])
+    r = agent.chat([{"role": "user", "content": Q}])
+    assert r["cited"] == ["INC-1067"]
+    assert "【" not in r["answer"] and "‑" not in r["answer"]

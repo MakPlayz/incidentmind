@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="IncidentMind is an on-call copilot that recalls how your team fixed past incidents from Hindsight memory, and learns from every fix.">
   <title>IncidentMind: on-call copilot with memory</title>
+  <link rel="icon" href="data:,">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@75..100,400..800&family=JetBrains+Mono:wght@400;600&display=swap">
@@ -16,13 +17,9 @@
       <svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><path d="M4 22h5l3-9 4 14 4-20 3 15h5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
       <h1>IncidentMind</h1>
     </div>
-    <div class="status" id="status">
-      <span class="link" id="pill-memory"><i></i><span>Memory…</span></span>
-      <span class="link" id="pill-llm"><i></i><span>Model…</span></span>
-    </div>
     <div class="actions">
+      <p class="mem-total" id="mem-total"></p>
       <button class="btn quiet" id="btn-seed" title="Retain 15 past postmortems into Hindsight">Load team history</button>
-      <button class="btn quiet" id="btn-patterns" title="Hindsight reflects across every incident">Team patterns</button>
     </div>
   </header>
 
@@ -45,18 +42,30 @@
       </aside>
     </div>
 
-    <section class="col workspace" id="workspace">
-      <div class="empty" id="empty">
-        <p class="empty-lead">Pick a firing alert.</p>
-        <p>IncidentMind looks up how your team fixed incidents like it, what didn’t work and who fixed it, then learns from how you resolve this one.</p>
-        <ol>
-          <li><b>Load team history</b> to give Hindsight your 15 past postmortems.</li>
-          <li>Open an alert and press <b>Triage</b> to see a generic answer next to one from your team’s memory.</li>
-          <li><b>Resolve</b> it. The fix is retained, so the next alert like it gets it.</li>
-        </ol>
+    <section class="col workspace" id="workspace" aria-label="Chat and alerts">
+      <div class="tabs-row">
+        <div class="tabs" role="tablist" aria-label="Views" id="tabs">
+          <button type="button" class="tab" role="tab" id="tab-chat" aria-controls="chat-view" aria-selected="true">Chat</button>
+          <button type="button" class="tab" role="tab" id="tab-alert" aria-controls="alert-view" aria-selected="false" tabindex="-1" hidden></button>
+        </div>
+        <button type="button" class="btn tiny quiet" id="btn-new-chat" hidden>New chat</button>
       </div>
 
-      <div id="incident" hidden>
+      <div class="chat-view" id="chat-view" role="tabpanel" aria-labelledby="tab-chat">
+        <div class="chat-intro" id="chat-intro">
+          <h2>Ask about any past incident</h2>
+          <p class="chat-facts" id="chat-facts"></p>
+          <div class="suggest" id="suggest"></div>
+        </div>
+        <ol class="thread" id="thread" role="log" aria-live="polite" aria-label="Conversation"></ol>
+        <form class="composer" id="composer">
+          <label class="visually-hidden" for="chat-input">Your question</label>
+          <textarea id="chat-input" rows="1" maxlength="2000" placeholder="Ask about any past incident"></textarea>
+          <button class="btn primary" id="btn-send">Send</button>
+        </form>
+      </div>
+
+      <div id="alert-view" role="tabpanel" aria-labelledby="tab-alert" hidden>
         <article class="alert-card" id="alert-card">
           <div class="alert-meta">
             <span class="sev" id="inc-sev"></span>
@@ -70,34 +79,27 @@
           <pre id="inc-logs" class="logs"></pre>
           <div class="row">
             <button class="btn primary" id="btn-triage">Triage</button>
-            <label class="check"><input type="checkbox" id="chk-compare" checked> Also show the answer without memory</label>
           </div>
         </article>
 
-        <div class="compare" id="compare" hidden>
-          <section class="plan-col nomem" id="col-nomem">
+        <div class="compare single" id="compare" hidden>
+          <section class="plan-col mem" id="col-mem">
+            <header class="plan-head"><h3>From your team’s memory</h3></header>
+            <div class="plan" id="plan-mem"></div>
+          </section>
+          <section class="plan-col nomem" id="col-nomem" hidden>
             <header class="plan-head"><h3>Without memory</h3><span>same model, no history</span></header>
             <div class="plan" id="plan-nomem"></div>
           </section>
-          <section class="plan-col mem" id="col-mem">
-            <header class="plan-head"><h3>From your team’s memory</h3><span id="mem-meta"></span></header>
-            <div class="plan" id="plan-mem"></div>
-          </section>
+        </div>
+        <div class="compare-row" id="compare-row" hidden>
+          <button type="button" class="btn quiet" id="btn-compare">Compare with no memory</button>
         </div>
 
         <details class="trace" id="trace-box" hidden>
           <summary>What the agent looked up</summary>
           <ul id="trace"></ul>
         </details>
-
-        <section class="panel" id="ask-panel" hidden>
-          <h3>Ask about this incident</h3>
-          <form id="ask-form" class="ask-row">
-            <input id="ask-input" placeholder="What command did we use to skip the poison message last time?" autocomplete="off" aria-label="Question">
-            <button class="btn">Ask</button>
-          </form>
-          <div id="ask-answer" class="answer"></div>
-        </section>
 
         <section class="panel resolve" id="resolve-panel" hidden>
           <h3>Resolve and teach IncidentMind</h3>
@@ -125,22 +127,15 @@
       </div>
     </section>
 
-    <aside class="col memory" aria-label="Recalled memories">
+    <aside class="col memory" aria-labelledby="sources-title">
       <div class="col-head">
-        <h2>Team memory</h2>
+        <h2 id="sources-title">Sources</h2>
         <span class="hint" id="mem-count"></span>
       </div>
-      <p class="mem-hint" id="mem-hint">What Hindsight recalls for the open alert shows up here, with the incident it came from.</p>
+      <p class="mem-hint" id="mem-hint">Ask a question or triage an alert, and the memories behind the answer show here.</p>
       <ul id="memory-list" class="memory-list"></ul>
     </aside>
   </main>
-
-  <dialog id="dlg-patterns">
-    <h2>Team patterns</h2>
-    <p class="muted dlg-sub">Hindsight reflecting across every incident it remembers.</p>
-    <div id="patterns-body" class="answer"></div>
-    <form method="dialog"><button class="btn">Close</button></form>
-  </dialog>
 
   <dialog id="dlg-alert">
     <h2>Add an alert</h2>
@@ -161,6 +156,6 @@
   </dialog>
 
   <div class="toast" id="toast" role="status" hidden></div>
-  <script src="/static/app.js"></script>
+  <script type="module" src="/static/app.js"></script>
 </body>
 </html>

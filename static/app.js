@@ -1,72 +1,36 @@
-// IncidentMind front-end: vanilla JS, no build step.
-const $ = (id) => document.getElementById(id);
-const state = { alerts: [], current: null, busy: false };
+// IncidentMind front-end: vanilla JS modules, no build step.
+// The middle column is a chat about any past incident; opening an alert swaps in its triage.
+import { $, api, busy, esc, md, parseRoute, planSkeleton, reducedMotion, spinner, toast } from "./js/util.js";
+import { bindCitations, renderSources, sourcesLoading } from "./js/sources.js";
+import { askChat, initChat, setMemoryFacts, showChat } from "./js/chat.js";
 
-const esc = (s) =>
-  String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-
-// Minimal, safe markdown: escape first, then headings / bullets / bold / inline code.
-const md = (s) =>
-  esc(s)
-    .replace(/^#{1,6}\s+(.+)$/gm, '<span class="md-h">$1</span>')
-    .replace(/^(\s*)[-*]\s+/gm, "$1• ")
-    .replace(/\*\*(.+?)\*\*/g, "<b>$1</b>")
-    .replace(/`([^`\n]+)`/g, "<code>$1</code>");
-
-async function api(path, body) {
-  const opts = body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
-  const res = await fetch(path, opts);
-  let data = null;
-  try { data = await res.json(); } catch { /* empty body */ }
-  if (!res.ok) {
-    const detail = data?.detail;
-    const msg = Array.isArray(detail) ? detail.map((d) => `${d.loc?.slice(-1)[0]}: ${d.msg}`).join("; ") : detail;
-    throw new Error(msg || `${res.status} ${res.statusText}`);
-  }
-  return data;
-}
-
-function toast(msg, isError = false) {
-  const t = $("toast");
-  t.textContent = msg;
-  t.className = "toast" + (isError ? " error" : "");
-  t.hidden = false;
-  clearTimeout(toast._t);
-  toast._t = setTimeout(() => (t.hidden = true), isError ? 7000 : 3500);
-}
-
-const spinner = (label) => `<div class="loading" role="status"><span class="spinner"></span>${esc(label)}</div>`;
-
-// Loading states drawn in the shape of what is coming: a plan's sections, a column of memory cards.
-const planSkeleton = (label) =>
-  `<div class="skel" role="status"><p class="skel-cap">${esc(label)}</p>
-    <i class="w90"></i><i class="w75"></i><i class="gap"></i><i class="w90"></i><i class="w60"></i>
-    <i class="gap"></i><i class="w75"></i><i class="w90"></i><i class="w45"></i></div>`;
-const memorySkeleton = () =>
-  Array.from({ length: 4 }, () => '<li class="skel-card" aria-hidden="true"><i class="w45"></i><i class="w90"></i><i class="w75"></i></li>').join("");
-
-function busy(btn, on) {
-  btn.disabled = on;
-  if (on) btn.setAttribute("aria-busy", "true");
-  else btn.removeAttribute("aria-busy");
-}
+const state = {
+  alerts: [],
+  history: [],
+  memCount: undefined,
+  current: null,
+  view: "chat",
+  triage: {}, // alert id -> { mem, nomem, memErr, nomemErr }, kept for the session
+  inflight: {}, // alert id -> { mem, nomem } while a request runs
+};
 
 // ------------------------------------------------------------------ status / lists
 
 async function loadStatus() {
+  const el = $("mem-total");
   try {
     const s = await api("/api/status");
-    const pm = $("pill-memory");
-    const count = s.memory_count == null ? "" : `, ${s.memory_count} memories`;
-    pm.lastElementChild.textContent = `${s.memory_label.replace(" · ", ": ")}${count}`;
-    pm.className = "link " + (s.memory_backend === "hindsight" ? "ok" : "warn");
-    const pl = $("pill-llm");
-    pl.lastElementChild.textContent = s.llm_label.replace(" · ", ": ");
-    pl.className = "link " + (s.llm_ready ? "ok" : "warn");
-  } catch (e) {
-    $("pill-memory").lastElementChild.textContent = "Can’t reach the IncidentMind server. Is it running?";
-    $("pill-memory").className = "link warn";
+    const n = s.memory_count;
+    state.memCount = n;
+    el.textContent = n == null ? "Memory offline" : `${n} ${n === 1 ? "memory" : "memories"}`;
+    el.classList.toggle("off", n == null);
+    el.title = s.memory_label || "";
+  } catch {
+    state.memCount = null;
+    el.textContent = "Can’t reach the server";
+    el.classList.add("off");
   }
+  setMemoryFacts(state.memCount, state.history);
 }
 
 async function loadAlerts() {
@@ -74,7 +38,7 @@ async function loadAlerts() {
   const ul = $("alert-list");
   ul.innerHTML = state.alerts
     .map(
-      (a) => `<li><a class="${esc(a.severity)}${a.resolved ? " resolved" : ""}" href="#${esc(encodeURIComponent(a.id))}" data-id="${esc(a.id)}"${state.current?.id === a.id ? ' aria-current="true"' : ""} aria-label="${esc(a.severity)}, ${esc(a.title)}${a.resolved ? ", resolved" : ""}">
+      (a) => `<li><a class="${esc(a.severity)}${a.resolved ? " resolved" : ""}" href="#${esc(encodeURIComponent(a.id))}" data-id="${esc(a.id)}" aria-label="${esc(a.severity)}, ${esc(a.title)}${a.resolved ? ", resolved" : ""}">
         <span class="sv">${esc(a.severity.replace("SEV", "S"))}</span>
         <div class="body"><div class="t">${esc(a.title)}${a.resolved ? '<span class="done">resolved</span>' : ""}</div>
         <div class="m">${esc(a.service)}</div></div></a></li>`
@@ -83,38 +47,101 @@ async function loadAlerts() {
   // Each alert links to #ALERT-ID and hashchange opens it, so back, copy link and new tab all work.
   // Tapping the alert that is already open only brings it back into view.
   ul.querySelectorAll("a").forEach((link) =>
-    link.addEventListener("click", () => { if (link.dataset.id === state.current?.id) revealIncident(); }));
+    link.addEventListener("click", () => { if (link.dataset.id === state.current?.id && state.view === "alert") revealWorkspace(); }));
+  markCurrent();
 }
 
+// Past incidents are questions: a click asks the chat how that one went.
 async function loadHistory() {
   const hist = await api("/api/history");
   hist.sort((a, b) => (a.date < b.date ? 1 : -1));
+  state.history = hist;
+  setMemoryFacts(state.memCount, hist);
   const longest = Math.max(1, ...hist.map((h) => h.time_to_resolve_min || 0));
   $("history-list").innerHTML = hist
     .map(
-      (h) => `<li class="${h.live ? "live" : ""}"><div class="top"><span class="hid">${esc(h.id)}</span>
-        <span class="min">${h.time_to_resolve_min ?? "?"} min</span></div><div class="ttl">${esc(h.title)}</div>
-        <div class="bar"><b style="width:${Math.round(((h.time_to_resolve_min || 0) / longest) * 100)}%"></b></div></li>`
+      (h) => `<li><a class="hist${h.live ? " live" : ""}" href="#chat" data-id="${esc(h.id)}" title="Ask what happened in ${esc(h.id)}">
+        <span class="top"><span class="hid">${esc(h.id)}</span><span class="min">${h.time_to_resolve_min ?? "?"} min</span></span>
+        <span class="ttl">${esc(h.title)}</span>
+        <span class="bar"><b style="width:${Math.round(((h.time_to_resolve_min || 0) / longest) * 100)}%"></b></span></a></li>`
     )
     .join("");
+  // Each one links to the chat; a click also asks about it.
+  $("history-list").querySelectorAll("a").forEach((b) =>
+    b.addEventListener("click", (ev) => {
+      ev.preventDefault();
+      openChat();
+      askChat(`What happened in ${b.dataset.id}, and how did we fix it?`);
+    }));
 }
 
-// ------------------------------------------------------------------ alert workspace
+// ------------------------------------------------------------------ views: the URL decides
 
-// On a phone the incident opens below the queue: bring it into view.
-function revealIncident() {
+const alertIds = () => state.alerts.map((a) => a.id);
+
+function route() {
+  const r = parseRoute(location.hash, alertIds());
+  if (r.view === "alert" && r.id !== state.current?.id) selectAlert(r.id);
+  showView(r.view);
+}
+
+function openChat() {
+  if (parseRoute(location.hash, alertIds()).view !== "chat") location.hash = "chat";
+  route();
+}
+
+function showView(view) {
+  const chat = view === "chat";
+  const changed = state.view !== view;
+  state.view = view;
+  $("chat-view").hidden = !chat;
+  $("alert-view").hidden = chat;
+  for (const [tab, on] of [[$("tab-chat"), chat], [$("tab-alert"), !chat]]) {
+    tab.setAttribute("aria-selected", String(on));
+    tab.tabIndex = on ? 0 : -1;
+  }
+  markCurrent();
+  showChat(chat);
+  if (!chat) {
+    paintTriage();
+    if (changed) revealWorkspace();
+  }
+}
+
+function markCurrent() {
+  document.querySelectorAll("#alert-list a").forEach((link) => {
+    if (state.view === "alert" && link.dataset.id === state.current?.id) link.setAttribute("aria-current", "true");
+    else link.removeAttribute("aria-current");
+  });
+}
+
+// On a phone the middle column sits below the alert queue: bring it into view.
+function revealWorkspace() {
   if (matchMedia("(max-width: 760px)").matches)
-    $("incident").scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    $("workspace").scrollIntoView({ block: "start", behavior: reducedMotion() ? "auto" : "smooth" });
 }
+
+$("tab-chat").addEventListener("click", () => { location.hash = "chat"; });
+$("tab-alert").addEventListener("click", () => { if (state.current) location.hash = encodeURIComponent(state.current.id); });
+$("tabs").addEventListener("keydown", (ev) => {
+  if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(ev.key)) return;
+  const tabs = [...$("tabs").querySelectorAll('[role="tab"]:not([hidden])')];
+  const i = tabs.indexOf(document.activeElement);
+  const next = ev.key === "Home" ? 0 : ev.key === "End" ? tabs.length - 1 : (i + (ev.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length;
+  ev.preventDefault();
+  tabs[next].focus();
+  tabs[next].click();
+});
+
+// ------------------------------------------------------------------ alert view
 
 function selectAlert(id) {
   const a = state.alerts.find((x) => x.id === id);
   if (!a) return;
   state.current = a;
-  if (decodeURIComponent(location.hash.slice(1)) !== id) history.replaceState(null, "", "#" + encodeURIComponent(id));
-  $("empty").hidden = true;
-  $("incident").hidden = false;
-  revealIncident();
+  const tab = $("tab-alert");
+  tab.textContent = a.id;
+  tab.hidden = false;
   $("inc-sev").textContent = a.severity;
   $("inc-sev").className = "sev " + a.severity;
   $("inc-svc").textContent = a.service;
@@ -125,85 +152,30 @@ function selectAlert(id) {
   $("inc-context").textContent = a.context || "";
   $("inc-logs").textContent = a.logs || "(no logs)";
   $("inc-logs").hidden = !a.logs;
-  for (const el of ["compare", "trace-box", "ask-panel", "resolve-panel"]) $(el).hidden = true;
-  $("ask-answer").innerHTML = "";
   $("resolve-out").innerHTML = "";
   $("resolve-form").reset();
-  renderMemories(null);
-  document.querySelectorAll("#alert-list a").forEach((link) => {
-    if (link.dataset.id === id) link.setAttribute("aria-current", "true");
-    else link.removeAttribute("aria-current");
-  });
 }
 
 function renderPlan(el, r) {
   const p = r.plan;
   const list = (items, cls = "", ordered = false) =>
-    items.length ? `<${ordered ? "ol" : "ul"} class="${cls}">${items.map((x) => `<li>${md(x)}</li>`).join("")}</${ordered ? "ol" : "ul"}>` : '<span class="muted">-</span>';
+    items.length ? `<${ordered ? "ol" : "ul"} class="${cls}">${items.map((x) => `<li>${md(x)}</li>`).join("")}</${ordered ? "ol" : "ul"}>` : '<span class="muted">None</span>';
   const matched = p.matched_incidents.length
     ? p.matched_incidents.map((m) => `<div class="cite"><button type="button" class="chip" data-doc="${esc(m.id)}" title="Show the memories from ${esc(m.id)}">${esc(m.id)}</button>${m.why ? `<span class="chip-why">${md(m.why)}</span>` : ""}</div>`).join("")
-    : '<span>None. Nothing in memory matches this service.</span>';
+    : "<span>None. Nothing in memory matches this service.</span>";
+  const tail = [["Likely cause", p.likely_root_cause], ["Time to mitigate", p.estimated_time_to_mitigate], ["Prevent it", p.prevention]].filter(([, v]) => v);
   el.innerHTML = `
     <div class="sect"><div class="lbl">Summary<span class="conf ${esc(p.confidence)}">${esc(p.confidence)} confidence</span></div>${md(p.summary)}</div>
-    <div class="sect"><div class="lbl">Likely root cause</div>${md(p.likely_root_cause)}</div>
-    ${r.use_memory ? `<div class="sect"><div class="lbl">Matched past incidents</div><div>${matched}</div></div>` : ""}
-    <div class="sect"><div class="lbl">Immediate actions</div>${list(p.immediate_actions, "", true)}</div>
-    <div class="sect"><div class="lbl">Avoid</div>${list(p.avoid, "avoid")}</div>
-    ${r.use_memory ? `<div class="sect"><div class="lbl">Who to page</div>${list(p.who_to_page)}</div>` : ""}
-    <div class="sect"><div class="lbl">Time to mitigate</div><span class="eta">${esc(p.estimated_time_to_mitigate || "-")}</span></div>
-    ${p.prevention ? `<div class="sect"><div class="lbl">Prevent recurrence</div>${md(p.prevention)}</div>` : ""}
+    ${r.use_memory ? `<div class="sect"><div class="lbl">Seen before</div><div>${matched}</div></div>` : ""}
+    <div class="sect"><div class="lbl">What to do</div>${list(p.immediate_actions, "", true)}</div>
+    <div class="sect"><div class="lbl">${r.use_memory ? "What didn’t work" : "Avoid"}</div>${list(p.avoid, "avoid")}</div>
+    ${r.use_memory ? `<div class="sect"><div class="lbl">Who fixed it</div>${list(p.who_to_page)}</div>` : ""}
+    ${tail.length ? `<dl class="tail">${tail.map(([k, v]) => `<dt>${k}</dt><dd>${md(v)}</dd>`).join("")}</dl>` : ""}
     ${(r.notes || []).map((n) => `<div class="note">${esc(n)}</div>`).join("")}`;
-  el.querySelectorAll(".chip").forEach((c) => {
-    c.addEventListener("mouseenter", () => focusMemory(c.dataset.doc));
-    c.addEventListener("mouseleave", () => !c.classList.contains("on") && focusMemory(null));
-    c.addEventListener("click", () => {
-      const on = !c.classList.contains("on");
-      document.querySelectorAll(".chip.on").forEach((x) => x.classList.remove("on"));
-      c.classList.toggle("on", on);
-      focusMemory(on ? c.dataset.doc : null, on);
-    });
-  });
-}
-
-// Light the memories a matched incident came from: its own facts, and insights that name it.
-function focusMemory(doc, scroll = false) {
-  const ul = $("memory-list");
-  ul.classList.toggle("focus", !!doc);
-  let first = null;
-  ul.querySelectorAll("li").forEach((li) => {
-    const hit = !!doc && (li.dataset.doc === doc || li.textContent.includes(doc));
-    li.classList.toggle("hit", hit);
-    if (hit && !first) first = li;
-  });
-  if (scroll && first) first.scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
-}
-
-const KIND = { world: "Fact", experience: "What was done", observation: "Insight Hindsight formed" };
-
-function renderMemories(mems) {
-  const ul = $("memory-list");
-  ul.classList.remove("focus");
-  if (mems == null) {
-    ul.innerHTML = "";
-    $("mem-count").textContent = "";
-    $("mem-hint").hidden = false;
-    $("mem-hint").textContent = "Memories Hindsight recalls for the selected alert appear here.";
-    return;
-  }
-  $("mem-count").textContent = `${mems.length} recalled`;
-  $("mem-hint").hidden = mems.length > 0;
-  $("mem-hint").textContent = "Nothing in memory looks like this. It may be a new kind of incident.";
-  ul.innerHTML = mems
-    .map(
-      (m) => `<li data-doc="${esc(m.document_id || "")}"><div class="mh">${m.document_id ? `<span class="mdoc">${esc(m.document_id)}</span>` : ""}
-        <span class="mtype">${esc(KIND[m.type] || m.type)}</span><span class="mdate">${esc(m.occurred || "")}</span></div>
-        <div class="mtext">${esc(m.text)}</div></li>`
-    )
-    .join("");
+  bindCitations(el);
 }
 
 function renderTrace(trace) {
-  $("trace-box").hidden = !trace.length;
   $("trace").innerHTML = trace
     .map((t) => {
       const args = t.args ? esc(JSON.stringify(t.args)) : "";
@@ -213,64 +185,58 @@ function renderTrace(trace) {
     .join("");
 }
 
-async function triage() {
+// Draw the open alert from what the session knows: results kept per alert, requests still running.
+function paintTriage() {
   const a = state.current;
-  if (!a || state.busy) return;
-  state.busy = true;
-  const btn = $("btn-triage");
-  busy(btn, true);
-  const compare = $("chk-compare").checked;
-  $("compare").hidden = false;
-  $("compare").classList.toggle("single", !compare);
-  $("col-nomem").hidden = !compare;
-  $("plan-mem").innerHTML = planSkeleton("Recalling past incidents…");
-  $("plan-nomem").innerHTML = planSkeleton("Answering without history…");
-  $("mem-meta").textContent = "";
-  $("mem-count").textContent = "";
-  $("mem-hint").hidden = true;
-  $("memory-list").classList.remove("focus");
-  $("memory-list").innerHTML = memorySkeleton();
+  if (!a) return;
+  const slot = state.triage[a.id] || {};
+  const fly = state.inflight[a.id] || {};
+  const memShown = fly.mem || slot.mem || slot.memErr;
+  const noShown = fly.nomem || slot.nomem || slot.nomemErr;
+  busy($("btn-triage"), !!fly.mem);
+  $("compare").hidden = !memShown;
+  $("compare").classList.toggle("single", !noShown);
+  $("col-nomem").hidden = !noShown;
+  $("compare-row").hidden = !slot.mem || !!noShown || !!fly.mem;
 
-  const withMem = api("/api/triage", { alert_id: a.id, use_memory: true })
-    .then((r) => {
-      renderPlan($("plan-mem"), r);
-      renderMemories(r.memories);
-      renderTrace(r.trace);
-      const calls = r.trace.length;
-      $("mem-meta").textContent = `${r.memories.length} memories, ${calls} lookup${calls === 1 ? "" : "s"}, ${r.elapsed_s}s`;
-    })
-    .catch((e) => {
-      $("plan-mem").innerHTML = `<div class="err">${esc(e.message)}</div>`;
-      renderMemories(null);
-    });
-  const noMem = compare
-    ? api("/api/triage", { alert_id: a.id, use_memory: false })
-        .then((r) => renderPlan($("plan-nomem"), r))
-        .catch((e) => ($("plan-nomem").innerHTML = `<div class="err">${esc(e.message)}</div>`))
-    : Promise.resolve();
+  if (fly.mem) $("plan-mem").innerHTML = planSkeleton("Recalling past incidents…");
+  else if (slot.memErr) $("plan-mem").innerHTML = `<div class="err">${esc(slot.memErr)}</div>`;
+  else if (slot.mem) renderPlan($("plan-mem"), slot.mem);
+  if (fly.nomem) $("plan-nomem").innerHTML = planSkeleton("Answering without history…");
+  else if (slot.nomemErr) $("plan-nomem").innerHTML = `<div class="err">${esc(slot.nomemErr)}</div>`;
+  else if (slot.nomem) renderPlan($("plan-nomem"), slot.nomem);
 
-  await Promise.all([withMem, noMem]);
-  $("ask-panel").hidden = false;
-  $("resolve-panel").hidden = false;
-  busy(btn, false);
-  state.busy = false;
+  const trace = !fly.mem && slot.mem ? slot.mem.trace : [];
+  $("trace-box").hidden = !trace.length;
+  renderTrace(trace);
+  $("resolve-panel").hidden = !(slot.mem || slot.memErr) || !!fly.mem;
+
+  if (state.view !== "alert") return;
+  if (fly.mem) sourcesLoading();
+  else if (slot.mem) renderSources(slot.mem.memories, slot.mem.plan.matched_incidents.map((m) => m.id));
+  else renderSources(null);
 }
 
-// ------------------------------------------------------------------ ask / resolve / seed / patterns
+function runTriage(id, mode) {
+  const slot = (state.triage[id] ||= {});
+  const fly = (state.inflight[id] ||= {});
+  if (fly[mode]) return;
+  fly[mode] = true;
+  delete slot[mode + "Err"];
+  if (state.current?.id === id) paintTriage();
+  api("/api/triage", { alert_id: id, use_memory: mode === "mem" })
+    .then((r) => { slot[mode] = r; })
+    .catch((e) => { slot[mode + "Err"] = e.message; })
+    .finally(() => {
+      fly[mode] = false;
+      if (state.current?.id === id) paintTriage();
+    });
+}
 
-$("ask-form").addEventListener("submit", async (ev) => {
-  ev.preventDefault();
-  const q = $("ask-input").value.trim();
-  if (!q || !state.current) return;
-  $("ask-answer").innerHTML = spinner("Searching memory…");
-  try {
-    const r = await api("/api/ask", { alert_id: state.current.id, question: q });
-    $("ask-answer").innerHTML = md(r.answer);
-    if (r.memories?.length) renderMemories(r.memories);
-  } catch (e) {
-    $("ask-answer").innerHTML = `<span class="err">${esc(e.message)}</span>`;
-  }
-});
+$("btn-triage").addEventListener("click", () => state.current && runTriage(state.current.id, "mem"));
+$("btn-compare").addEventListener("click", () => state.current && runTriage(state.current.id, "nomem"));
+
+// ------------------------------------------------------------------ resolve / seed / add alert
 
 $("resolve-form").addEventListener("submit", async (ev) => {
   ev.preventDefault();
@@ -295,7 +261,7 @@ $("resolve-form").addEventListener("submit", async (ev) => {
     $("resolve-out").innerHTML = `<b>Retained in Hindsight:</b>\n<span class="muted">${esc(r.retained)}</span>`;
     toast("Retained. The next alert like this one will use it.");
     await Promise.all([loadAlerts(), loadHistory()]);
-    setTimeout(loadStatus, 4000); // async retain: count updates a few seconds later
+    setTimeout(loadStatus, 4000); // retain is async: the count updates a few seconds later
   } catch (e) {
     $("resolve-out").innerHTML = `<span class="err">${esc(e.message)}</span>`;
   } finally {
@@ -303,8 +269,8 @@ $("resolve-form").addEventListener("submit", async (ev) => {
   }
 });
 
-$("btn-seed").addEventListener("click", async () => {
-  const btn = $("btn-seed");
+async function seed(btn = $("btn-seed")) {
+  const label = btn.textContent;
   busy(btn, true);
   btn.textContent = "Loading…";
   try {
@@ -317,20 +283,10 @@ $("btn-seed").addEventListener("click", async () => {
     toast(e.message, true);
   } finally {
     busy(btn, false);
-    btn.textContent = "Load team history";
+    btn.textContent = label;
   }
-});
-
-$("btn-patterns").addEventListener("click", async () => {
-  $("patterns-body").innerHTML = spinner("Reflecting across every incident…");
-  $("dlg-patterns").showModal();
-  try {
-    const r = await api("/api/patterns");
-    $("patterns-body").innerHTML = md(r.text || "No patterns yet. Load team history, then try again.");
-  } catch (e) {
-    $("patterns-body").innerHTML = `<span class="err">${esc(e.message)}</span>`;
-  }
-});
+}
+$("btn-seed").addEventListener("click", () => seed());
 
 $("btn-new-alert").addEventListener("click", () => $("dlg-alert").showModal());
 $("btn-cancel-alert").addEventListener("click", () => $("dlg-alert").close());
@@ -342,22 +298,18 @@ $("alert-form").addEventListener("submit", async (ev) => {
     $("dlg-alert").close();
     ev.target.reset();
     await loadAlerts();
-    selectAlert(a.id);
+    location.hash = encodeURIComponent(a.id);
   } catch (e) {
     toast(e.message, true);
   }
 });
 
-$("btn-triage").addEventListener("click", triage);
-
 // ------------------------------------------------------------------ boot
-// The open alert lives in the URL (#ALERT-2207), so a refresh or a shared link reopens it.
-function openFromHash() {
-  const id = decodeURIComponent(location.hash.slice(1));
-  if (id && id !== state.current?.id && state.alerts.some((a) => a.id === id)) selectAlert(id);
-}
-window.addEventListener("hashchange", openFromHash);
 
+initChat({ seed });
+window.addEventListener("hashchange", route);
 loadStatus();
-loadAlerts().then(openFromHash).catch((e) => toast(e.message, true));
 loadHistory().catch(() => {});
+loadAlerts()
+  .then(route)
+  .catch((e) => { toast(e.message, true); route(); });

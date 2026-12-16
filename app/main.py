@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import mimetypes
 from datetime import datetime
 from typing import Any, Literal
 
@@ -27,6 +28,9 @@ ALERTS: dict[str, dict[str, Any]] = {
     a["id"]: a for a in json.loads((config.DATA_DIR / "live_alerts.json").read_text(encoding="utf-8"))
 }
 RESOLVED: dict[str, dict[str, Any]] = {}
+
+# Windows maps .js to text/plain, and browsers refuse module scripts served that way.
+mimetypes.add_type("text/javascript", ".js")
 
 app = FastAPI(title="IncidentMind", version="1.0")
 STATIC = config.ROOT / "static"

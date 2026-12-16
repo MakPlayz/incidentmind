@@ -71,6 +71,14 @@ say so plainly. Never name a person the memories don't mention."""
 
 # Past incidents are INC-…; resolved live alerts are retained under their ALERT-… id.
 _IDS = re.compile(r"\b(?:INC|ALERT)-\d+\b")
+_HYPHENS = re.compile("[\u2010\u2011\u2012\u2013]")
+# The model sometimes echoes the memories block's own markers: 【INC-1067 | experience】.
+_MARKER = re.compile(r"\s*\u3010([^\u3011|]+?)(?:\s*\|[^\u3011]*)?\u3011")
+
+
+def _tidy_answer(text: str) -> str:
+    """Plain hyphens in IDs, so they can be cited; memory-block markers become (INC-1067)."""
+    return _MARKER.sub(lambda m: f" ({m.group(1).strip()})", _HYPHENS.sub("-", text)).strip()
 
 TOOLS = [
     {
@@ -399,7 +407,7 @@ class IncidentAgent:
         else:
             system = CHAT_SYSTEM + "\n\nTeam memories:\n" + _memories_block(mems)
             resp = self._chat([{"role": "system", "content": system}] + turns[-6:])
-            answer = (resp.choices[0].message.content or "").strip()
+            answer = _tidy_answer(resp.choices[0].message.content or "")
         known = {m.document_id for m in mems if m.document_id}
         for m in mems:
             known.update(_IDS.findall(m.text))
