@@ -49,6 +49,9 @@ cite past incident IDs, reuse the exact commands that worked, warn about what di
 and name the people who fixed similar issues. If the alert does not match anything in memory,
 say so plainly, set confidence to "low", and give a careful generic investigation plan.
 Never invent incident IDs. Use the tools if the provided memories are not enough.
+Destructive commands (kill, delete, drop, flush, truncate, rm, wipe, purge): copy them exactly as memory
+records them, with every selector, filter, path, limit and target. Never widen one to "all". If the new
+alert needs a different target (other coordinates, another host), say what to change in words.
 matched_incidents: only past incidents with the same service/technology or the same failure mechanism.
 A shared generic symptom (e.g. "disk full", "5xx") on a different system is NOT a match: never apply
 another system's commands (e.g. Postgres fixes to OpenSearch). With no true match, leave it empty and
@@ -67,13 +70,40 @@ CHAT_SYSTEM = f"""You are IncidentMind, the on-call copilot for the {config.COMP
 Answer the engineer's question using ONLY the team memories below. Keep it to about 120 words
 unless they ask for detail: plain sentences, commands in backticks. Cite the incident ID
 (INC-xxxx or ALERT-xxxx) for every fact you use. If the memories don't cover the question,
-say so plainly. Never name a person the memories don't mention."""
+say so plainly. Never name a person the memories don't mention. Copy destructive commands (kill,
+delete, drop, flush, truncate, rm, wipe, purge) exactly as memory records them, scope included: never
+widen one to everything."""
 
 # Past incidents are INC-…; resolved live alerts are retained under their ALERT-… id.
 _IDS = re.compile(r"\b(?:INC|ALERT)-\d+\b")
 _HYPHENS = re.compile("[\u2010\u2011\u2012\u2013]")
 # The model sometimes echoes the memories block's own markers: 【INC-1067 | experience】.
 _MARKER = re.compile(r"\s*\u3010([^\u3011|]+?)(?:\s*\|[^\u3011]*)?\u3011")
+
+
+_CODE = re.compile(r"`+([^`\n]+?)`+")
+_DESTRUCTIVE = re.compile(r"(?:^|[\s/;&|])(?:kill|killall|pkill|rm|del|delete|drop|truncate|flushall|flushdb|wipe|purge)\b", re.I)
+_SPACES = re.compile(r"\s+")
+
+
+def _widened_commands(text: str, memory_text: str) -> list[str]:
+    """Destructive commands in a suggestion that memory never recorded word for word.
+
+    The model generalises: a fix recorded as `/kill @e[type=item,distance=..48]` can come back as
+    `/kill @e[type=item]`, which on a live server deletes every dropped item in the world.
+    """
+    recorded = _SPACES.sub(" ", memory_text)
+    out = []
+    for cmd in _CODE.findall(text):
+        cmd = cmd.strip()
+        if _DESTRUCTIVE.search(cmd) and _SPACES.sub(" ", cmd) not in recorded and cmd not in out:
+            out.append(cmd)
+    return out
+
+
+def _scope_note(cmds: list[str]) -> str:
+    return ("Check its scope before running: " + ", ".join(f"`{c}`" for c in cmds)
+            + ". Team memory doesn’t record it in this form, and a wider command can destroy more than the fix did.")
 
 
 def _tidy_answer(text: str) -> str:
@@ -302,6 +332,9 @@ class IncidentAgent:
             cross = [m for m in matched if doc_service.get(m["id"]) not in (None, svc)]
             matched = [m for m in matched if m not in cross]
             result["matched_incidents"] = matched
+            widened = _widened_commands("\n".join(result["immediate_actions"]), memory_text)
+            if widened:
+                notes.append(_scope_note(widened))
             if cross:
                 notes.append(
                     "Set aside look-alike incidents on other services: " + ", ".join(m["id"] for m in cross)
@@ -411,6 +444,9 @@ class IncidentAgent:
         known = {m.document_id for m in mems if m.document_id}
         for m in mems:
             known.update(_IDS.findall(m.text))
+        widened = _widened_commands(answer, "\n".join(m.text for m in mems))
+        if widened:
+            answer += "\n\n" + _scope_note(widened)
         named = list(dict.fromkeys(_IDS.findall(answer)))
         return {
             "answer": answer,

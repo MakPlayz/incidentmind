@@ -198,3 +198,56 @@ def test_chat_reads_ids_the_model_writes_with_odd_hyphens(tmp_path):
     r = agent.chat([{"role": "user", "content": Q}])
     assert r["cited"] == ["INC-1067"]
     assert "【" not in r["answer"] and "‑" not in r["answer"]
+
+
+# ------------------------------------------------------------------ a team's first day, and destructive commands
+
+from app.memory import HindsightMemory  # noqa: E402
+
+MISSING = Exception("(404)\nReason: Not Found\nHTTP response body: {\"detail\":\"Bank 'minecraft-test' not found\"}")
+
+
+def _missing_bank():
+    def boom(**_):
+        raise MISSING
+    mem = HindsightMemory.__new__(HindsightMemory)
+    mem.bank_id = "minecraft-test"
+    mem.client = NS(recall=boom, reflect=boom, list_memories=boom)
+    return mem
+
+
+def test_a_bank_with_no_memories_yet_is_empty_not_broken():
+    mem = _missing_bank()
+    assert mem.recall("TPS dropped") == []
+    assert mem.count() == 0
+    assert "No team memory yet" in mem.reflect("what keeps breaking?")
+
+
+SCOPED = "/kill @e[type=minecraft:item,x=-192,y=60,z=528,distance=..48]"
+MC_ALERT = {"id": "ALERT-3006", "severity": "SEV2", "service": "mc-survival", "title": "TPS 8.9 near trading hall",
+            "alert": "MSPT 128ms", "logs": "Can't keep up! spark top entities minecraft:item 6,240"}
+
+
+def _mc_agent(tmp_path, answer):
+    agent = make_agent(tmp_path, [answer])
+    agent.memory.docs = []
+    agent.memory.retain_note(
+        f"Incident ALERT-3005 on service mc-survival: TPS dropped. Can't keep up! spark top entities minecraft:item 9,412. "
+        f"How it was fixed: ran {SCOPED} to clear the item pile.",
+        context="resolution", document_id="ALERT-3005", tags=["service:mc-survival"])
+    return agent
+
+
+def test_triage_flags_a_destructive_command_widened_from_memory(tmp_path):
+    plan = {**PLAN, "matched_incidents": [{"id": "ALERT-3005", "why": "same"}],
+            "immediate_actions": ["Clear items: `/kill @e[type=minecraft:item]`", f"Or exactly as before: `{SCOPED}`"]}
+    r = _mc_agent(tmp_path, msg(content=json.dumps(plan))).triage(MC_ALERT)
+    flagged = [n for n in r["notes"] if "/kill @e[type=minecraft:item]" in n]
+    assert flagged and "scope" in flagged[0]
+    assert not any(SCOPED in n for n in r["notes"])
+
+
+def test_chat_flags_a_destructive_command_widened_from_memory(tmp_path):
+    agent = _mc_agent(tmp_path, msg(content="Run `/kill @e[type=minecraft:item]` (ALERT-3005)."))
+    r = agent.chat([{"role": "user", "content": "TPS dropped, can't keep up, minecraft item pile. How did we fix it?"}])
+    assert "check its scope" in r["answer"].lower()

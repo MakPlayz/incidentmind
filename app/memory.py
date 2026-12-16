@@ -120,6 +120,12 @@ class _OneThread:
         return call
 
 
+def _bank_missing(exc: Exception) -> bool:
+    """Hindsight creates a bank on its first retain; until then recall answers 404 "Bank ... not found"."""
+    text = str(exc)
+    return "404" in text and "not found" in text.lower() and "bank" in text.lower()
+
+
 class HindsightMemory:
     backend = "hindsight"
 
@@ -187,6 +193,8 @@ class HindsightMemory:
         try:
             resp = self.client.recall(bank_id=self.bank_id, query=query, max_tokens=max_tokens, budget="mid")
         except Exception as exc:
+            if _bank_missing(exc):
+                return []  # a team's first day: nothing remembered yet
             raise MemoryError_(f"Hindsight recall failed: {exc}") from exc
         out = []
         # Results come back ranked; keep the top facts so the prompt and the panel stay focused.
@@ -210,6 +218,8 @@ class HindsightMemory:
         try:
             resp = self.client.reflect(bank_id=self.bank_id, query=query, budget="mid")
         except Exception as exc:
+            if _bank_missing(exc):
+                return "No team memory yet. Resolve an incident or load team history first."
             raise MemoryError_(f"Hindsight reflect failed: {exc}") from exc
         return resp.text or ""
 
@@ -217,6 +227,8 @@ class HindsightMemory:
         try:
             return self.client.list_memories(bank_id=self.bank_id, limit=1).total
         except Exception as exc:
+            if _bank_missing(exc):
+                return 0
             log.info("list_memories failed: %s", exc)
             return None
 
