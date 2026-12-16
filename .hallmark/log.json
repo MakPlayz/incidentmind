@@ -1,0 +1,29 @@
+[
+ {
+  "mode": "redesign",
+  "depth": "polish",
+  "scope": "app",
+  "shape": "app screen",
+  "theme": "custom",
+  "genre": "modern-minimal",
+  "signature": "matched incidents as citations that light the memories they came from",
+  "waived": [],
+  "fixed": [
+   "3",
+   "26a",
+   "26b",
+   "34",
+   "39a",
+   "40",
+   "48",
+   "63",
+   "64",
+   "F1",
+   "F3",
+   "F23"
+  ],
+  "finish_review": "in-thread, 4 findings, 3 resolved, 1 to owner",
+  "prompt": "on-call incident triage console with team memory",
+  "date": "2026-12-16"
+ }
+]

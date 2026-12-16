@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="IncidentMind is an on-call copilot that recalls how your team fixed past incidents from Hindsight memory, and learns from every fix.">
   <title>IncidentMind: on-call copilot with memory</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -42,11 +43,11 @@
 
     <section class="col workspace" id="workspace">
       <div class="empty" id="empty">
-        <p class="empty-lead">Pick an alert on the left.</p>
-        <p>IncidentMind looks up how your team fixed incidents like it, what didn't work and who fixed it, then learns from how you resolve this one.</p>
+        <p class="empty-lead">Pick a firing alert.</p>
+        <p>IncidentMind looks up how your team fixed incidents like it, what didn’t work and who fixed it, then learns from how you resolve this one.</p>
         <ol>
           <li><b>Load team history</b> to give Hindsight your 15 past postmortems.</li>
-          <li>Open an alert and press <b>Triage</b> to see a generic answer next to one from your team's memory.</li>
+          <li>Open an alert and press <b>Triage</b> to see a generic answer next to one from your team’s memory.</li>
           <li><b>Resolve</b> it. The fix is retained, so the next alert like it gets it.</li>
         </ol>
       </div>
@@ -75,7 +76,7 @@
             <div class="plan" id="plan-nomem"></div>
           </section>
           <section class="plan-col mem" id="col-mem">
-            <header class="plan-head"><h3>From your team's memory</h3><span id="mem-meta"></span></header>
+            <header class="plan-head"><h3>From your team’s memory</h3><span id="mem-meta"></span></header>
             <div class="plan" id="plan-mem"></div>
           </section>
         </div>
@@ -100,7 +101,7 @@
           <form id="resolve-form">
             <label>Root cause<textarea name="root_cause" rows="2"></textarea></label>
             <label>What fixed it<textarea name="fix" rows="2" required></textarea></label>
-            <label>What didn't work<textarea name="didnt_work" rows="1"></textarea></label>
+            <label>What didn’t work<textarea name="didnt_work" rows="1"></textarea></label>
             <div class="grid3">
               <label>Minutes to resolve<input name="minutes" type="number" min="0" value="15"></label>
               <label>Responder<input name="responder" placeholder="Name (team)"></label>

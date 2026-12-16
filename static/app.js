@@ -35,7 +35,21 @@ function toast(msg, isError = false) {
   toast._t = setTimeout(() => (t.hidden = true), isError ? 7000 : 3500);
 }
 
-const spinner = (label) => `<div class="loading"><span class="spinner"></span>${esc(label)}</div>`;
+const spinner = (label) => `<div class="loading" role="status"><span class="spinner"></span>${esc(label)}</div>`;
+
+// Loading states drawn in the shape of what is coming: a plan's sections, a column of memory cards.
+const planSkeleton = (label) =>
+  `<div class="skel" role="status"><p class="skel-cap">${esc(label)}</p>
+    <i class="w90"></i><i class="w75"></i><i class="gap"></i><i class="w90"></i><i class="w60"></i>
+    <i class="gap"></i><i class="w75"></i><i class="w90"></i><i class="w45"></i></div>`;
+const memorySkeleton = () =>
+  Array.from({ length: 4 }, () => '<li class="skel-card" aria-hidden="true"><i class="w45"></i><i class="w90"></i><i class="w75"></i></li>').join("");
+
+function busy(btn, on) {
+  btn.disabled = on;
+  if (on) btn.setAttribute("aria-busy", "true");
+  else btn.removeAttribute("aria-busy");
+}
 
 // ------------------------------------------------------------------ status / lists
 
@@ -47,10 +61,10 @@ async function loadStatus() {
     pm.lastElementChild.textContent = `${s.memory_label.replace(" · ", ": ")}${count}`;
     pm.className = "link " + (s.memory_backend === "hindsight" ? "ok" : "warn");
     const pl = $("pill-llm");
-    pl.lastElementChild.textContent = s.llm_label;
+    pl.lastElementChild.textContent = s.llm_label.replace(" · ", ": ");
     pl.className = "link " + (s.llm_ready ? "ok" : "warn");
   } catch (e) {
-    $("pill-memory").lastElementChild.textContent = "Can't reach the IncidentMind server. Is it running?";
+    $("pill-memory").lastElementChild.textContent = "Can’t reach the IncidentMind server. Is it running?";
     $("pill-memory").className = "link warn";
   }
 }
@@ -91,8 +105,12 @@ function selectAlert(id) {
   const a = state.alerts.find((x) => x.id === id);
   if (!a) return;
   state.current = a;
+  if (decodeURIComponent(location.hash.slice(1)) !== id) history.replaceState(null, "", "#" + encodeURIComponent(id));
   $("empty").hidden = true;
   $("incident").hidden = false;
+  // On a phone the incident opens below the queue: bring it into view.
+  if (matchMedia("(max-width: 760px)").matches)
+    $("incident").scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
   $("inc-sev").textContent = a.severity;
   $("inc-sev").className = "sev " + a.severity;
   $("inc-svc").textContent = a.service;
@@ -157,6 +175,7 @@ const KIND = { world: "Fact", experience: "What was done", observation: "Insight
 
 function renderMemories(mems) {
   const ul = $("memory-list");
+  ul.classList.remove("focus");
   if (mems == null) {
     ul.innerHTML = "";
     $("mem-count").textContent = "";
@@ -192,17 +211,18 @@ async function triage() {
   if (!a || state.busy) return;
   state.busy = true;
   const btn = $("btn-triage");
-  btn.disabled = true;
+  busy(btn, true);
   const compare = $("chk-compare").checked;
   $("compare").hidden = false;
   $("compare").classList.toggle("single", !compare);
   $("col-nomem").hidden = !compare;
-  $("plan-mem").innerHTML = spinner("Recalling past incidents…");
-  $("plan-nomem").innerHTML = spinner("Answering without history…");
+  $("plan-mem").innerHTML = planSkeleton("Recalling past incidents…");
+  $("plan-nomem").innerHTML = planSkeleton("Answering without history…");
   $("mem-meta").textContent = "";
-  renderMemories([]);
-  $("mem-hint").textContent = "Recalling…";
-  $("mem-hint").hidden = false;
+  $("mem-count").textContent = "";
+  $("mem-hint").hidden = true;
+  $("memory-list").classList.remove("focus");
+  $("memory-list").innerHTML = memorySkeleton();
 
   const withMem = api("/api/triage", { alert_id: a.id, use_memory: true })
     .then((r) => {
@@ -225,7 +245,7 @@ async function triage() {
   await Promise.all([withMem, noMem]);
   $("ask-panel").hidden = false;
   $("resolve-panel").hidden = false;
-  btn.disabled = false;
+  busy(btn, false);
   state.busy = false;
 }
 
@@ -261,7 +281,7 @@ $("resolve-form").addEventListener("submit", async (ev) => {
     feedback: f.get("feedback"),
   };
   const btn = ev.target.querySelector("button");
-  btn.disabled = true;
+  busy(btn, true);
   $("resolve-out").innerHTML = spinner("Retaining in Hindsight…");
   try {
     const r = await api("/api/resolve", body);
@@ -272,13 +292,13 @@ $("resolve-form").addEventListener("submit", async (ev) => {
   } catch (e) {
     $("resolve-out").innerHTML = `<span class="err">${esc(e.message)}</span>`;
   } finally {
-    btn.disabled = false;
+    busy(btn, false);
   }
 });
 
 $("btn-seed").addEventListener("click", async () => {
   const btn = $("btn-seed");
-  btn.disabled = true;
+  busy(btn, true);
   btn.textContent = "Loading…";
   try {
     const r = await api("/api/seed", {});
@@ -289,7 +309,7 @@ $("btn-seed").addEventListener("click", async () => {
   } catch (e) {
     toast(e.message, true);
   } finally {
-    btn.disabled = false;
+    busy(btn, false);
     btn.textContent = "Load team history";
   }
 });
@@ -324,6 +344,13 @@ $("alert-form").addEventListener("submit", async (ev) => {
 $("btn-triage").addEventListener("click", triage);
 
 // ------------------------------------------------------------------ boot
+// The open alert lives in the URL (#ALERT-2207), so a refresh or a shared link reopens it.
+function openFromHash() {
+  const id = decodeURIComponent(location.hash.slice(1));
+  if (id && id !== state.current?.id && state.alerts.some((a) => a.id === id)) selectAlert(id);
+}
+window.addEventListener("hashchange", openFromHash);
+
 loadStatus();
-loadAlerts().catch((e) => toast(e.message, true));
+loadAlerts().then(openFromHash).catch((e) => toast(e.message, true));
 loadHistory().catch(() => {});
