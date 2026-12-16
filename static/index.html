@@ -27,19 +27,23 @@
   </header>
 
   <main class="layout">
-    <aside class="col queue" aria-label="Alerts and history">
-      <div class="col-head">
-        <h2>Firing now</h2>
-        <button class="btn tiny" id="btn-new-alert">Add alert</button>
-      </div>
-      <ul id="alert-list" class="alert-list"></ul>
+    <div class="col queue">
+      <aside class="alerts" aria-labelledby="alerts-title">
+        <div class="col-head">
+          <h2 id="alerts-title">Firing now</h2>
+          <button class="btn tiny" id="btn-new-alert">Add alert</button>
+        </div>
+        <ul id="alert-list" class="alert-list"></ul>
+      </aside>
 
-      <div class="col-head history-head">
-        <h2>Past incidents</h2>
-        <span class="hint">time to fix</span>
-      </div>
-      <ul id="history-list" class="history-list"></ul>
-    </aside>
+      <aside class="history" aria-labelledby="history-title">
+        <div class="col-head history-head">
+          <h2 id="history-title">Past incidents</h2>
+          <span class="hint">time to fix</span>
+        </div>
+        <ul id="history-list" class="history-list"></ul>
+      </aside>
+    </div>
 
     <section class="col workspace" id="workspace">
       <div class="empty" id="empty">

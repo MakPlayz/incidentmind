@@ -1,6 +1,6 @@
 /* Hallmark · checked: 2026-12-16 · genre: modern-minimal (inferred) · shape: app screen
  * floor: 0 FAIL · fixed: 15 (3, 26a, 26b, 34, 39a, 39b, 40, 48, 49a, 63, 64, F1, F3, F19, F23) · structural: none in app scope; 24b x43 kept as notes at polish
- * built: the project · redesign: polish · render: live server, 2 URLs · finish-review: in-thread · 7 findings · 5 resolved 2 to owner · gap: none · v2.0.0 */
+ * built: the project · redesign: polish · render: live server, 2 URLs · finish-review: in-thread · 7 findings · 6 resolved 1 to owner · gap: none · v2.0.0 */
 /* Hallmark · reworded "Pick an alert on the left." to "Pick a firing alert." · a label that lies on a phone, where the alert list sits above */
 
 /* IncidentMind: a night-shift console. Live data is dark; the team's memory is
@@ -335,10 +335,16 @@ dialog h2 { font-size: 26px; font-stretch: 78%; font-weight: 800; margin-bottom:
   body { height: auto; }
   .topbar { flex-wrap: wrap; gap: 10px 16px; }
   .status { order: 3; flex-basis: 100%; }
-  .layout { display: block; }
+  /* One column: firing alerts, the open incident, its memories, then past incidents.
+     The queue's wrapper steps aside (it is a plain div, never a landmark) so its two lists can part. */
+  .layout { display: flex; flex-direction: column; }
   .col { overflow: visible; }
-  .queue { border-right: 0; border-bottom: 1px solid var(--rule); }
-  .workspace { padding: 18px; }
+  .queue { display: contents; }
+  .alerts { padding: 18px 18px 10px; border-bottom: 1px solid var(--rule); }
+  .workspace { order: 1; padding: 18px; }
+  .memory { order: 2; }
+  .history { order: 3; padding: 18px 18px 40px; border-top: 1px solid var(--rule); }
+  .history-head { margin-top: 0; }
   .alert-card h2 { font-size: 26px; }
   .grid3 { grid-template-columns: minmax(0, 1fr); }
 }
