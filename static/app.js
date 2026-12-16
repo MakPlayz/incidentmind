@@ -74,16 +74,16 @@ async function loadAlerts() {
   const ul = $("alert-list");
   ul.innerHTML = state.alerts
     .map(
-      (a) => `<li class="${esc(a.severity)} ${a.resolved ? "resolved" : ""} ${state.current?.id === a.id ? "active" : ""}" data-id="${esc(a.id)}" tabindex="0" role="button" aria-label="${esc(a.severity)} ${esc(a.title)}">
+      (a) => `<li><a class="${esc(a.severity)}${a.resolved ? " resolved" : ""}" href="#${esc(encodeURIComponent(a.id))}" data-id="${esc(a.id)}"${state.current?.id === a.id ? ' aria-current="true"' : ""} aria-label="${esc(a.severity)}, ${esc(a.title)}${a.resolved ? ", resolved" : ""}">
         <span class="sv">${esc(a.severity.replace("SEV", "S"))}</span>
         <div class="body"><div class="t">${esc(a.title)}${a.resolved ? '<span class="done">resolved</span>' : ""}</div>
-        <div class="m">${esc(a.service)}</div></div></li>`
+        <div class="m">${esc(a.service)}</div></div></a></li>`
     )
     .join("");
-  ul.querySelectorAll("li").forEach((li) => {
-    li.addEventListener("click", () => selectAlert(li.dataset.id));
-    li.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); selectAlert(li.dataset.id); } });
-  });
+  // Each alert links to #ALERT-ID and hashchange opens it, so back, copy link and new tab all work.
+  // Tapping the alert that is already open only brings it back into view.
+  ul.querySelectorAll("a").forEach((link) =>
+    link.addEventListener("click", () => { if (link.dataset.id === state.current?.id) revealIncident(); }));
 }
 
 async function loadHistory() {
@@ -101,6 +101,12 @@ async function loadHistory() {
 
 // ------------------------------------------------------------------ alert workspace
 
+// On a phone the incident opens below the queue: bring it into view.
+function revealIncident() {
+  if (matchMedia("(max-width: 760px)").matches)
+    $("incident").scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+}
+
 function selectAlert(id) {
   const a = state.alerts.find((x) => x.id === id);
   if (!a) return;
@@ -108,9 +114,7 @@ function selectAlert(id) {
   if (decodeURIComponent(location.hash.slice(1)) !== id) history.replaceState(null, "", "#" + encodeURIComponent(id));
   $("empty").hidden = true;
   $("incident").hidden = false;
-  // On a phone the incident opens below the queue: bring it into view.
-  if (matchMedia("(max-width: 760px)").matches)
-    $("incident").scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  revealIncident();
   $("inc-sev").textContent = a.severity;
   $("inc-sev").className = "sev " + a.severity;
   $("inc-svc").textContent = a.service;
@@ -126,7 +130,10 @@ function selectAlert(id) {
   $("resolve-out").innerHTML = "";
   $("resolve-form").reset();
   renderMemories(null);
-  document.querySelectorAll("#alert-list li").forEach((li) => li.classList.toggle("active", li.dataset.id === id));
+  document.querySelectorAll("#alert-list a").forEach((link) => {
+    if (link.dataset.id === id) link.setAttribute("aria-current", "true");
+    else link.removeAttribute("aria-current");
+  });
 }
 
 function renderPlan(el, r) {

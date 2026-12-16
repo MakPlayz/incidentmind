@@ -1,6 +1,6 @@
 /* Hallmark · checked: 2026-12-16 · genre: modern-minimal (inferred) · shape: app screen
- * floor: 0 FAIL · fixed: 12 (3, 26a, 26b, 34, 39a, 40, 48, 63, 64, F1, F3, F23) · structural: none in app scope; 24b x43 kept as notes at polish
- * built: the project · redesign: polish · finish-review: in-thread · 4 findings · 3 resolved 1 to owner · gap: none · v2.0.0 */
+ * floor: 0 FAIL · fixed: 15 (3, 26a, 26b, 34, 39a, 39b, 40, 48, 49a, 63, 64, F1, F3, F19, F23) · structural: none in app scope; 24b x43 kept as notes at polish
+ * built: the project · redesign: polish · render: live server, 2 URLs · finish-review: in-thread · 7 findings · 5 resolved 2 to owner · gap: none · v2.0.0 */
 /* Hallmark · reworded "Pick an alert on the left." to "Pick a firing alert." · a label that lies on a phone, where the alert list sits above */
 
 /* IncidentMind: a night-shift console. Live data is dark; the team's memory is
@@ -75,9 +75,10 @@ body {
   display: flex; flex-direction: column;
   -webkit-font-smoothing: antialiased;
 }
-h1, h2, h3 { margin: 0; font-weight: 700; font-stretch: 82%; letter-spacing: -.005em; text-wrap: balance; overflow-wrap: break-word; min-width: 0; }
+h1, h2, h3 { margin: 0; font-weight: 800; font-stretch: 82%; letter-spacing: -.005em; text-wrap: balance; overflow-wrap: break-word; min-width: 0; }
 h2 { font-size: 17px; }
 h3 { font-size: 16px; }
+b, strong { font-weight: 600; }
 .muted { color: var(--dim); }
 pre, code, .mono { font-family: var(--mono); }
 code { font-size: .86em; background: var(--code-bg); padding: 1px 5px; border-radius: 3px; }
@@ -94,19 +95,19 @@ code { font-size: .86em; background: var(--code-bg); padding: 1px 5px; border-ra
 .brand { display: flex; align-items: center; gap: 10px; }
 .mark { width: 30px; height: 30px; color: var(--pager); }
 .brand h1 { font-size: 22px; font-stretch: 78%; font-weight: 800; }
-.status { display: flex; gap: 20px; flex: 1; flex-wrap: wrap; font-size: 13px; color: var(--dim); }
+.status { display: flex; gap: 8px 20px; flex: 1; flex-wrap: wrap; font-size: 13px; color: var(--dim); }
 .link { display: inline-flex; align-items: center; gap: 7px; }
 .link i { width: 8px; height: 8px; border-radius: 50%; background: var(--rule); }
 .link.ok i { background: var(--ok); box-shadow: 0 0 0 3px var(--ok-halo); }
 .link.warn i { background: var(--pager); }
 .link.ok { color: var(--ink); }
-.actions { display: flex; gap: 8px; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; }
 
 /* ---------- buttons & inputs: all eight states ---------- */
 .btn {
   min-height: var(--control-h); padding: 8px 16px; border-radius: var(--r-sm);
   border: 1px solid var(--rule); background: var(--night-2); color: var(--ink);
-  font: 600 14px var(--sans); cursor: pointer;
+  font: 600 14px var(--sans); white-space: nowrap; cursor: pointer;
   transition: background-color var(--dur-short) var(--ease-out), border-color var(--dur-short) var(--ease-out), transform var(--dur-micro) var(--ease-out);
 }
 .btn:hover { background: var(--night-3); border-color: var(--dim); }
@@ -147,26 +148,27 @@ label > input, label > textarea, label > select { margin-top: 5px; font-weight: 
 
 /* ---------- alert queue: a pager list ---------- */
 .alert-list, .history-list, .memory-list { list-style: none; margin: 0; padding: 0; }
-.alert-list li {
-  display: grid; grid-template-columns: 46px minmax(0, 1fr); cursor: pointer;
-  border: 1px solid var(--rule); border-radius: var(--r-sm); margin-bottom: 8px;
+.alert-list li { margin-bottom: 8px; }
+.alert-list a {
+  display: grid; grid-template-columns: 46px minmax(0, 1fr); color: inherit; text-decoration: none;
+  border: 1px solid var(--rule); border-radius: var(--r-sm);
   background: var(--night-2); overflow: hidden;
   transition: background-color var(--dur-short) var(--ease-out), border-color var(--dur-short) var(--ease-out);
 }
-.alert-list li:hover { background: var(--night-3); }
-.alert-list li:active { background: var(--night); }
-.alert-list li.active { border-color: var(--pager); background: var(--night-3); }
+.alert-list a:hover { background: var(--night-3); }
+.alert-list a:active { background: var(--night); }
+.alert-list a[aria-current="true"] { border-color: var(--pager); background: var(--night-3); }
 .alert-list .sv {
-  display: grid; place-items: center; font: 700 13px var(--sans);
+  display: grid; place-items: center; font: 600 13px var(--sans);
   background: var(--pager-tint); color: var(--pager);
 }
-.alert-list li.SEV1 .sv { background: var(--sev1-tint); color: var(--sev1-text); }
-.alert-list li.SEV3 .sv { background: var(--sev3-tint); color: var(--sev3); }
+.alert-list a.SEV1 .sv { background: var(--sev1-tint); color: var(--sev1-text); }
+.alert-list a.SEV3 .sv { background: var(--sev3-tint); color: var(--sev3); }
 .alert-list .body { padding: 9px 11px; min-width: 0; }
 .alert-list .t { font-weight: 600; font-size: 14px; line-height: 1.35; }
 .alert-list .m { font-size: 13px; color: var(--dim); margin-top: 3px; }
-.alert-list li.resolved .t { color: var(--dim); }
-.alert-list li.resolved .sv { background: var(--ok-tint); color: var(--ok); }
+.alert-list a.resolved .t { color: var(--dim); }
+.alert-list a.resolved .sv { background: var(--ok-tint); color: var(--ok); }
 .done { font: 600 12px var(--sans); color: var(--ok); margin-left: 6px; }
 
 /* history: time-to-fix as a bar, so the trend is visible at a glance */
@@ -190,7 +192,7 @@ label > input, label > textarea, label > select { margin-top: 5px; font-weight: 
 
 .alert-card { padding: 4px 0 22px; border-bottom: 1px solid var(--rule); margin-bottom: 22px; }
 .alert-meta { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; font-size: 13px; color: var(--dim); margin-bottom: 8px; }
-.sev { font: 700 12px var(--sans); padding: 3px 8px; border-radius: 3px; background: var(--pager); color: var(--on-signal); }
+.sev { font: 600 12px var(--sans); padding: 3px 8px; border-radius: 3px; background: var(--pager); color: var(--on-signal); }
 .sev.SEV1 { background: var(--sev1); }
 .sev.SEV3 { background: var(--sev3); }
 .svc { font: 600 14px var(--sans); color: var(--ink); }
@@ -224,7 +226,7 @@ label > input, label > textarea, label > select { margin-top: 5px; font-weight: 
 .mem :focus-visible { outline-color: var(--recall); }
 
 .sect { padding: 12px 0 0; }
-.lbl { font-size: 13px; font-weight: 700; margin-bottom: 4px; display: flex; gap: 8px; align-items: center; }
+.lbl { font-size: 13px; font-weight: 600; margin-bottom: 4px; display: flex; gap: 8px; align-items: center; }
 .nomem .lbl { color: var(--dim); }
 .mem .lbl { color: var(--paper-dim); }
 .plan ol, .plan ul { margin: 0; padding-left: 20px; }
@@ -241,7 +243,7 @@ label > input, label > textarea, label > select { margin-top: 5px; font-weight: 
 .cite { display: flex; gap: 10px; align-items: flex-start; margin: 6px 0; }
 .chip {
   flex: none; font: 600 13px var(--sans); font-variant-numeric: tabular-nums; color: var(--on-recall); background: var(--recall);
-  border: 0; border-radius: 3px; padding: 4px 8px; min-height: 28px; cursor: pointer;
+  border: 0; border-radius: 3px; padding: 4px 8px; min-height: 32px; cursor: pointer;
   transition: background-color var(--dur-micro) var(--ease-out);
 }
 .chip:hover, .chip.on { background: var(--recall-ink); }
@@ -315,7 +317,7 @@ dialog h2 { font-size: 26px; font-stretch: 78%; font-weight: 800; margin-bottom:
 .dlg-sub { margin: 0 0 14px; }
 #dlg-alert h2 { margin-bottom: 16px; }
 #patterns-body { max-height: 62vh; overflow-y: auto; margin-bottom: 16px; line-height: 1.6; }
-.md-h { display: block; font-weight: 700; font-stretch: 82%; font-size: 17px; color: var(--pager); margin-top: 8px; }
+.md-h { display: block; font-weight: 800; font-stretch: 82%; font-size: 17px; color: var(--pager); margin-top: 8px; }
 .toast {
   position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
   background: var(--paper); color: var(--paper-ink); padding: 12px 18px; border-radius: var(--r-sm);
