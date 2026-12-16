@@ -63,6 +63,15 @@ team's history, past incidents, people or runbooks. Give your best generic triag
 matched_incidents and who_to_page must be empty lists.
 {TRIAGE_SCHEMA_HINT}"""
 
+CHAT_SYSTEM = f"""You are IncidentMind, the on-call copilot for the {config.COMPANY} SRE team.
+Answer the engineer's question using ONLY the team memories below. Keep it to about 120 words
+unless they ask for detail: plain sentences, commands in backticks. Cite the incident ID
+(INC-xxxx or ALERT-xxxx) for every fact you use. If the memories don't cover the question,
+say so plainly. Never name a person the memories don't mention."""
+
+# Past incidents are INC-…; resolved live alerts are retained under their ALERT-… id.
+_IDS = re.compile(r"\b(?:INC|ALERT)-\d+\b")
+
 TOOLS = [
     {
         "type": "function",
@@ -377,28 +386,30 @@ class IncidentAgent:
             "immediate_actions": [m.text[:240] for m in mems[:3]],
         }
 
-    def ask(self, alert: dict[str, Any], question: str) -> dict[str, Any]:
-        """Free-form follow-up question during an incident, grounded in memory."""
-        try:
-            mems = self.memory.recall(f"{question}\n{alert.get('service')} {alert.get('title')}")
-        except MemoryError_ as exc:
-            return {"answer": f"Memory unavailable: {exc}", "memories": []}
-        if not self.groq:
-            return {"answer": self.memory.reflect(question), "memories": [m.to_dict() for m in mems]}
-        resp = self._chat(
-            [
-                {
-                    "role": "system",
-                    "content": f"You are IncidentMind, on-call copilot for {config.COMPANY}. Answer briefly and "
-                    "concretely using the team memories below; cite incident IDs. If memory does not cover it, say so.",
-                },
-                {
-                    "role": "user",
-                    "content": f"Current alert:\n{alert_to_text(alert)}\n\nMemories:\n{_memories_block(mems)}\n\nQuestion: {question}",
-                },
-            ]
-        )
-        return {"answer": resp.choices[0].message.content or "", "memories": [m.to_dict() for m in mems]}
+    def chat(self, messages: list[dict[str, str]]) -> dict[str, Any]:
+        """A multi-turn chat about any past incident, answered only from team memory."""
+        turns = [{"role": m["role"], "content": m["content"]} for m in messages]
+        if not turns or turns[-1]["role"] != "user":
+            raise ValueError("The last message must be the user's question.")
+        # The question before this one comes along, so a short follow-up still finds its incident.
+        query = "\n".join([t["content"] for t in turns if t["role"] == "user"][-2:])
+        mems = self.memory.recall(query)
+        if self.groq is None:
+            answer = self.memory.reflect(query)
+        else:
+            system = CHAT_SYSTEM + "\n\nTeam memories:\n" + _memories_block(mems)
+            resp = self._chat([{"role": "system", "content": system}] + turns[-6:])
+            answer = (resp.choices[0].message.content or "").strip()
+        known = {m.document_id for m in mems if m.document_id}
+        for m in mems:
+            known.update(_IDS.findall(m.text))
+        named = list(dict.fromkeys(_IDS.findall(answer)))
+        return {
+            "answer": answer,
+            "sources": [m.to_dict() for m in mems],
+            "cited": [i for i in named if i in known],
+            "uncited_ids": [i for i in named if i not in known],
+        }
 
     def resolve(self, alert: dict[str, Any], resolution: dict[str, Any]) -> str:
         """Retain how this incident was actually resolved - this is how the agent learns."""

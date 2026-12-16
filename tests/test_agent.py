@@ -4,6 +4,8 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace as NS
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app import config  # noqa: E402
@@ -139,3 +141,53 @@ def test_cross_service_match_is_set_aside(tmp_path):
     assert p["matched_incidents"] == [] and p["confidence"] == "low"
     assert p["who_to_page"] == ["search-service owner on-call"]
     assert any("INC-1112" in n for n in r["notes"])
+
+
+# ------------------------------------------------------------------ chat
+
+Q = "How did we fix the payments-api connection pool exhaustion during the Diwali sale?"
+
+
+def test_chat_cites_recalled_incidents(tmp_path):
+    agent = make_agent(tmp_path, [msg(content="We raised the pool in INC-1067.")])
+    r = agent.chat([{"role": "user", "content": Q}])
+    assert r["sources"][0]["document_id"] == "INC-1067"
+    assert r["cited"] == ["INC-1067"] and r["uncited_ids"] == []
+    sent = agent.groq.calls[0]
+    assert "tools" not in sent and "INC-1067" in sent["messages"][0]["content"]
+
+
+def test_chat_follow_up_keeps_context(tmp_path):
+    agent = make_agent(tmp_path, [msg(content="Restarting pods did not help (INC-1067).")])
+    turns = [{"role": "user", "content": Q},
+             {"role": "assistant", "content": "We raised the pool in INC-1067."},
+             {"role": "user", "content": "And what didn't work?"}]
+    r = agent.chat(turns)
+    assert any(s["document_id"] == "INC-1067" for s in r["sources"])
+    assert [m["content"] for m in agent.groq.calls[0]["messages"][1:]] == [t["content"] for t in turns]
+
+
+def test_chat_flags_ids_memory_never_returned(tmp_path):
+    agent = make_agent(tmp_path, [msg(content="See INC-1067 and INC-9999, then ALERT-2207.")])
+    r = agent.chat([{"role": "user", "content": Q}])
+    assert r["cited"] == ["INC-1067"] and r["uncited_ids"] == ["INC-9999", "ALERT-2207"]
+
+
+def test_chat_offline_answers_from_memory(tmp_path):
+    agent = make_agent(tmp_path, [])
+    agent.groq = None
+    r = agent.chat([{"role": "user", "content": Q}])
+    assert "INC-1067" in r["answer"] and r["sources"]
+
+
+def test_chat_with_empty_memory(tmp_path):
+    agent = make_agent(tmp_path, [msg(content="Memory has nothing on this.")])
+    agent.memory.docs = []
+    r = agent.chat([{"role": "user", "content": Q}])
+    assert r["sources"] == [] and r["cited"] == []
+    assert "(no relevant memories found)" in agent.groq.calls[0]["messages"][0]["content"]
+
+
+def test_chat_needs_a_question_last(tmp_path):
+    with pytest.raises(ValueError):
+        make_agent(tmp_path, []).chat([{"role": "assistant", "content": "hi"}])

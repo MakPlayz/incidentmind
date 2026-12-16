@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import logging
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
@@ -47,9 +47,13 @@ class TriageIn(BaseModel):
     use_memory: bool = True
 
 
-class AskIn(BaseModel):
-    alert_id: str
-    question: str = Field(min_length=2, max_length=1000)
+class ChatMessage(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(min_length=1, max_length=2000)
+
+
+class ChatIn(BaseModel):
+    messages: list[ChatMessage] = Field(min_length=1, max_length=12)
 
 
 class ResolveIn(BaseModel):
@@ -136,13 +140,15 @@ def triage(body: TriageIn):
         _fail(exc, "Triage")
 
 
-@app.post("/api/ask")
-def ask(body: AskIn):
-    alert = _alert(body.alert_id)
+@app.post("/api/chat")
+def chat(body: ChatIn):
+    """Chat about any past incident: recall from team memory, then one grounded model call."""
     try:
-        return agent.ask(alert, body.question)
+        return agent.chat([m.model_dump() for m in body.messages])
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
     except Exception as exc:
-        _fail(exc, "Question")
+        _fail(exc, "Chat")
 
 
 @app.post("/api/resolve")
