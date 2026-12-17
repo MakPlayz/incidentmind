@@ -1,5 +1,5 @@
 // The chat home screen: a multi-turn conversation about any past incident, answered from team memory.
-import { $, api, busy, esc, md, reducedMotion } from "./util.js";
+import { $, api, busy, esc, kbtn, md, reducedMotion } from "./util.js";
 import { bindCitations, renderSources, sourcesLoading } from "./sources.js";
 
 const MAX_CHARS = 2000; // per message, as /api/chat allows
@@ -67,7 +67,7 @@ const who = (name) => `<p class="who">${name}</p>`;
 function turnHTML(t, i) {
   if (t.role === "user") {
     return `<li class="turn you">${who("You")}<p class="said">${esc(t.content)}</p></li>` +
-      (t.failed ? `<li class="turn failed">${who("IncidentMind")}<p class="err">${esc(t.failed)}</p><button type="button" class="btn tiny" data-retry="${i}">Try again</button></li>` : "");
+      (t.failed ? `<li class="turn failed">${who("IncidentMind")}<p class="err">${esc(t.failed)}</p>${kbtn("msg", "retry", "Try again", `data-retry="${i}" `, true)}</li>` : "");
   }
   const chips = (t.cited || []).map((id) => `<button type="button" class="chip" data-doc="${esc(id)}" data-turn="${i}" title="Show the memories from ${esc(id)}">${esc(id)}</button>`);
   const plain = (t.uncited || []).map((id) => `<span class="nochip" title="Not in team memory">${esc(id)}<span class="visually-hidden"> (not in team memory)</span></span>`);
@@ -92,15 +92,15 @@ function paintIntro() {
   const box = $("suggest");
   if (memCount === 0) {
     facts.textContent = "Your team memory is empty.";
-    box.innerHTML = '<button type="button" class="btn primary" id="btn-seed-empty">Load team history</button>';
+    box.innerHTML = kbtn("download", "download", "Load team history", 'id="btn-seed-empty" ');
     $("btn-seed-empty").addEventListener("click", (ev) => seedFn(ev.currentTarget));
     return;
   }
   facts.textContent = memCount === undefined ? "" : memCount === null
     ? "Team memory can’t be reached right now, so answers may fail."
     : `Answers come from ${memCount} memories across ${history.length} incidents.`;
-  box.innerHTML = suggestQuestions(history).map((s) => `<button type="button" class="btn" data-kind="${s.kind}">${esc(s.label)}</button>`).join("");
-  box.querySelectorAll("button").forEach((b) => b.addEventListener("click", () => askChat(b.textContent, b.dataset.kind)));
+  box.innerHTML = suggestQuestions(history).map((s) => kbtn("slate", "chat", s.label, `data-kind="${s.kind}" `, true)).join("");
+  box.querySelectorAll("button").forEach((b) => b.addEventListener("click", () => askChat(b.querySelector(".k-label").textContent, b.dataset.kind)));
 }
 
 function showTurnSources(i) {
@@ -178,7 +178,7 @@ export function initChat({ seed }) {
     input.style.height = `${Math.min(input.scrollHeight + 2, Math.ceil(line * 4 + 20))}px`;
   };
   input.addEventListener("input", grow);
-  // The field shows a "/" key: pressing it anywhere outside a text field jumps to the chat box.
+  // Pressing "/" anywhere outside a text field jumps to the chat box.
   document.addEventListener("keydown", (ev) => {
     if (ev.key !== "/" || ev.ctrlKey || ev.metaKey || ev.altKey) return;
     const t = ev.target;

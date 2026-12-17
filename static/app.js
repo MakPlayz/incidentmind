@@ -270,9 +270,10 @@ $("resolve-form").addEventListener("submit", async (ev) => {
 });
 
 async function seed(btn = $("btn-seed")) {
-  const label = btn.textContent;
+  const text = btn.querySelector(".k-label") || btn;
+  const label = text.textContent;
   busy(btn, true);
-  btn.textContent = "Loading…";
+  text.textContent = "Loading…";
   try {
     const r = await api("/api/seed", {});
     toast(`Retained ${r.items} past postmortems${r.async ? " (Hindsight is extracting facts in the background)" : ""}.`);
@@ -283,7 +284,7 @@ async function seed(btn = $("btn-seed")) {
     toast(e.message, true);
   } finally {
     busy(btn, false);
-    btn.textContent = label;
+    text.textContent = label;
   }
 }
 $("btn-seed").addEventListener("click", () => seed());

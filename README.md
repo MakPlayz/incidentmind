@@ -133,3 +133,7 @@ incident. All data is synthetic.
    **Add alert** with the same symptoms: it now recalls the fix you just taught it.
 6. Back on **Chat**, ask "What keeps breaking?": Hindsight `reflect` summarises the recurring failure
    modes. Follow up with "Who knows payments-api?", or click any past incident to ask how it was fixed.
+
+## Credits
+
+Button and control design: "web design button collection", designed by Freepik (freepik.com).

@@ -8,10 +8,11 @@
   <link rel="icon" href="/static/img/icon.svg" type="image/svg+xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@75..100,400..800&family=JetBrains+Mono:wght@400;600&display=swap">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700;900&family=JetBrains+Mono:wght@400;600&display=swap">
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
+  <svg class="sprite" aria-hidden="true" focusable="false"><symbol id="i-download" viewBox="0 0 24 24" fill="currentColor"><path d="M10 3h4v8h4l-6 7-6-7h4zM5 20h14v2H5z"/></symbol><symbol id="i-plus" viewBox="0 0 24 24" fill="currentColor"><path d="M10 4h4v6h6v4h-6v6h-4v-6H4v-4h6z"/></symbol><symbol id="i-chat" viewBox="0 0 24 24" fill="currentColor"><path fill-rule="evenodd" d="M6 3h12a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3h-6l-5 4v-4H6a3 3 0 0 1-3-3V6a3 3 0 0 1 3-3zm1.5 5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zm4.5 0a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zm4.5 0a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3z"/></symbol><symbol id="i-send" viewBox="0 0 24 24" fill="currentColor"><path d="M14 4l8 7.5-8 7.5v-4.2c-5.4 0-8.6 1.7-11 6.2.9-6.3 4-10.4 11-11.3z"/></symbol><symbol id="i-bolt" viewBox="0 0 24 24" fill="currentColor"><path d="M13.5 2 4 14h6.5L9.5 22 20 9.5h-6.5z"/></symbol><symbol id="i-columns" viewBox="0 0 24 24" fill="currentColor"><path d="M3 4h8v16H3zM13 4h8v16h-8z"/></symbol><symbol id="i-check" viewBox="0 0 24 24" fill="currentColor"><path d="M9 16.2 4.8 12l-2.1 2.1L9 20.4 21.3 8.1l-2.1-2.1z"/></symbol><symbol id="i-x" viewBox="0 0 24 24" fill="currentColor"><path d="m6.3 4.2 5.7 5.7 5.7-5.7 2.1 2.1-5.7 5.7 5.7 5.7-2.1 2.1-5.7-5.7-5.7 5.7-2.1-2.1 5.7-5.7-5.7-5.7z"/></symbol><symbol id="i-retry" viewBox="0 0 24 24" fill="currentColor"><path fill="none" stroke="currentColor" stroke-width="2.6" d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3"/><path d="M21 3v7.5h-7.5z"/></symbol></svg>
   <header class="topbar">
     <div class="brand">
       <svg class="mark" viewBox="0 0 856 526" fill="currentColor" aria-hidden="true"><path d="M6 5 120 70V472L6 520ZM162 28 466 215 850 7V208L730 268V177L452 325 282 217V410L162 461ZM730 300 850 245V518L730 435Z"/></svg>
@@ -19,7 +20,7 @@
     </div>
     <div class="actions">
       <p class="mem-total" id="mem-total"></p>
-      <button class="btn quiet" id="btn-seed" title="Retain 15 past postmortems into Hindsight">Load team history</button>
+      <button id="btn-seed" title="Retain 15 past postmortems into Hindsight" class="btn k k-download tiny"><span class="k-ico" aria-hidden="true"><svg><use href="#i-download"/></svg></span><span class="k-label">Load team history</span></button>
     </div>
   </header>
 
@@ -28,7 +29,7 @@
       <aside class="alerts" aria-labelledby="alerts-title">
         <div class="col-head">
           <h2 id="alerts-title">Firing now</h2>
-          <button class="add-pill" id="btn-new-alert"><span class="add-pill-main"><span class="add-pill-ico" aria-hidden="true"><span class="add-pill-blur"></span><span class="add-pill-plus">+</span></span>Add alert</span></button>
+          <button id="btn-new-alert" class="btn k k-signup tiny"><span class="k-ico" aria-hidden="true"><svg><use href="#i-plus"/></svg></span><span class="k-label">Add alert</span></button>
         </div>
         <ul id="alert-list" class="alert-list"></ul>
       </aside>
@@ -48,7 +49,7 @@
           <button type="button" class="tab" role="tab" id="tab-chat" aria-controls="chat-view" aria-selected="true">Chat</button>
           <button type="button" class="tab" role="tab" id="tab-alert" aria-controls="alert-view" aria-selected="false" tabindex="-1" hidden></button>
         </div>
-        <button type="button" class="btn tiny quiet" id="btn-new-chat" hidden>New chat</button>
+        <button type="button" id="btn-new-chat" hidden class="btn k k-chat tiny"><span class="k-ico" aria-hidden="true"><svg><use href="#i-chat"/></svg></span><span class="k-label">New chat</span></button>
       </div>
 
       <div class="chat-view" id="chat-view" role="tabpanel" aria-labelledby="tab-chat">
@@ -60,17 +61,8 @@
         <ol class="thread" id="thread" role="log" aria-live="polite" aria-label="Conversation"></ol>
         <form class="composer" id="composer">
           <label class="visually-hidden" for="chat-input">Your question</label>
-          <label class="ask-field">
-            <textarea id="chat-input" rows="1" maxlength="2000" placeholder="Ask about any past incident"></textarea>
-            <kbd class="ask-slash" aria-hidden="true">/</kbd>
-            <svg class="ask-search" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 56.966 56.966"><path d="M55.146 51.887 41.588 37.786A22.926 22.926 0 0 0 46.984 23c0-12.682-10.318-23-23-23s-23 10.318-23 23 10.318 23 23 23c4.761 0 9.298-1.436 13.177-4.162l13.661 14.208c.571.593 1.339.92 2.162.92.779 0 1.518-.297 2.079-.837a3.004 3.004 0 0 0 .083-4.242zM23.984 6c9.374 0 17 7.626 17 17s-7.626 17-17 17-17-7.626-17-17 7.626-17 17-17z" fill="currentColor"/></svg>
-          </label>
-          <button class="send-fly" id="btn-send">
-            <span class="send-fly-wrap-1" aria-hidden="true"><span class="send-fly-wrap">
-              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" focusable="false"><path fill="none" d="M0 0h24v24H0z"/><path fill="currentColor" d="M1.946 9.315c-.522-.174-.527-.455.01-.634l19.087-6.362c.529-.176.832.12.684.638l-5.454 19.086c-.15.529-.455.547-.679.045L12 14l6-8-8 6-8.054-2.685z"/></svg>
-            </span></span>
-            <span class="send-fly-label">Send</span>
-          </button>
+          <textarea id="chat-input" rows="1" maxlength="2000" placeholder="Ask about any past incident"></textarea>
+          <button id="btn-send" class="btn k k-send"><span class="k-ico" aria-hidden="true"><svg><use href="#i-send"/></svg></span><span class="k-label">Send</span></button>
         </form>
       </div>
 
@@ -87,7 +79,7 @@
           <p id="inc-context" class="context"></p>
           <pre id="inc-logs" class="logs"></pre>
           <div class="row">
-            <button class="btn primary" id="btn-triage">Triage</button>
+            <button id="btn-triage" class="btn k k-login"><span class="k-ico" aria-hidden="true"><svg><use href="#i-bolt"/></svg></span><span class="k-label">Triage</span></button>
           </div>
         </article>
 
@@ -102,7 +94,7 @@
           </section>
         </div>
         <div class="compare-row" id="compare-row" hidden>
-          <button type="button" class="btn quiet" id="btn-compare">Compare with no memory</button>
+          <button type="button" id="btn-compare" class="btn k k-share"><span class="k-ico" aria-hidden="true"><svg><use href="#i-columns"/></svg></span><span class="k-label">Compare with no memory</span></button>
         </div>
 
         <details class="trace" id="trace-box" hidden>
@@ -129,7 +121,7 @@
               </label>
             </div>
             <label>Feedback for the agent<input name="feedback" placeholder="Step 2 was the one that mattered"></label>
-            <button class="btn primary">Resolve and retain</button>
+            <button class="btn k k-fav"><span class="k-ico" aria-hidden="true"><svg><use href="#i-check"/></svg></span><span class="k-label">Resolve and retain</span></button>
           </form>
           <div id="resolve-out" class="answer"></div>
         </section>
@@ -158,8 +150,8 @@
       <label>Context<textarea name="context" rows="2"></textarea></label>
       <label>Logs<textarea name="logs" rows="4" class="mono"></textarea></label>
       <div class="row">
-        <button class="btn primary">Add alert</button>
-        <button class="btn quiet" type="button" id="btn-cancel-alert">Cancel</button>
+        <button class="btn k k-signup"><span class="k-ico" aria-hidden="true"><svg><use href="#i-plus"/></svg></span><span class="k-label">Add alert</span></button>
+        <button type="button" id="btn-cancel-alert" class="btn k k-slate"><span class="k-ico" aria-hidden="true"><svg><use href="#i-x"/></svg></span><span class="k-label">Cancel</span></button>
       </div>
     </form>
   </dialog>

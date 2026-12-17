@@ -51,6 +51,10 @@ export function busy(btn, on) {
   else btn.removeAttribute("aria-busy");
 }
 
+// The flat button kit: an icon block, then the label. Icons are symbols in index.html's sprite.
+export const kbtn = (colour, icon, label, attrs = "", tiny = false) =>
+  `<button type="button" ${attrs}class="btn k k-${colour}${tiny ? " tiny" : ""}"><span class="k-ico" aria-hidden="true"><svg><use href="#i-${icon}"/></svg></span><span class="k-label">${esc(label)}</span></button>`;
+
 export const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 // The open view lives in the URL: no hash or #chat is the chat, #ALERT-2207 is that alert.

@@ -57,7 +57,7 @@
   --shadow-toast: 0 10px 30px rgb(0 0 0 / .5);
   --backdrop: rgb(5 10 15 / .7);
   /* type */
-  --sans: "Archivo", "Segoe UI", system-ui, sans-serif;
+  --sans: "Roboto", "Segoe UI", system-ui, sans-serif;
   --mono: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
   /* shape and time */
   --r-sm: 4px;
@@ -66,37 +66,22 @@
   --dur-micro: 90ms;
   --dur-short: 160ms;
   --ease-out: cubic-bezier(.2, .7, .3, 1);
-  /* the Add alert pill (Uiverse, zebra76966) */
-  --pill-a: rgb(75 118 200);
-  --pill-b: rgb(31 70 145);
-  --pill-edge: rgb(37 37 37);
-  --pill-glow: rgb(255 255 255 / .1);
-  --pill-press: rgb(17 17 17 / .6);
-  --pill-press-edge: rgb(26 26 26 / .5);
-  --pill-ink: rgb(255 255 255);
-  --pill-ink-dim: rgb(255 255 255 / .5);
-  /* the chat box (Uiverse, Galahhad) */
-  --ask-bg: #3D3D3D;
-  --ask-bg-focus: #464646;
-  --ask-edge: gray;
-  --ask-ink: rgb(162 162 162);
-  --ask-icon: #7E7E7E;
-  --key-edge: #393838;
-  --key-a: #343434;
-  --key-b: #6D6D6D;
-  --key-rim: #3F3F3F;
-  --key-glint: rgb(94 93 93);
-  --key-drop: rgb(28 28 29 / .4);
-  /* every .btn (Uiverse, Javierrocadev): Tailwind neutral-800, gray-50, gray-200, rose-300, violet-500, fuchsia-700 */
-  --glow-bg: #262626;
-  --glow-ink: #F9FAFB;
-  --glow-edge: #E5E7EB;
-  --glow-rose: #FDA4AF;
-  --glow-violet: #8B5CF6;
-  --glow-fuchsia: #A21CAF;
-  /* the chat's Send button (Uiverse, adamgiebl) */
-  --fly-bg: royalblue;
-  --fly-ink: white;
+  /* the flat button kit (designed by Freepik), colours sampled from its preview */
+  --k-login: #007696;    --k-login-edge: #015971;
+  --k-signup: #27AAE2;   --k-signup-edge: #1C7FA8;
+  --k-chat: #267FDD;     --k-chat-edge: #1C5FA6;
+  --k-share: #637EE9;    --k-share-edge: #4A5FAE;
+  --k-send: #E56D38;     --k-send-edge: #AB5429;
+  --k-fav: #3DD3A1;      --k-fav-edge: #2D9F7B;
+  --k-msg: #FE4C4A;      --k-msg-edge: #BF3938;
+  --k-download: #F28502; --k-download-edge: #B46500;
+  --k-slate: #55717F;    --k-slate-edge: #3E5560;
+  --k-tab: #A5B6C6;
+  --k-ink: #FFFFFF;
+  --k-sep: rgb(255 255 255 / .45);
+  --k-field: #E6E7E9;
+  --k-field-ink: #1D262D;
+  --k-field-dim: #5F6E7A;  /* placeholder, 4.6:1 on --k-field */
 }
 
 * { box-sizing: border-box; }
@@ -431,140 +416,57 @@ dialog h2 { font-size: 26px; font-stretch: 78%; font-weight: 800; margin-bottom:
   *, *::before, *::after { transition: none !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; }
 }
 
-/* From Uiverse.io by zebra76966 - https://uiverse.io/zebra76966/brown-emu-91
-   MIT License, Copyright (c) zebra76966 (Rohit Sharma)
-   Scoped as .add-pill (the original's c-button classes and its global button rule are not used),
-   and scaled to 56% so it sits in the alert column's header like the other small controls. */
-.add-pill {
-  background: linear-gradient(140deg, var(--pill-a) 0%, var(--pill-b) 100%);
-  border-radius: 45px;
-  font: 600 14px/1.2 var(--sans);
-  text-align: left;
-  padding: 6px 0;
-  border: 2px outset var(--pill-edge);
-  box-shadow: -3px -3px 10px var(--pill-glow);
-  cursor: pointer;
-}
-.add-pill .add-pill-main {
-  border-radius: 45px;
-  color: var(--pill-ink);
-  padding: 6px 14px 6px 1px;
-  box-shadow: inset 0 0 3px transparent;
-  border: 1px solid transparent;
-  transition: box-shadow .5s ease-in-out, border-color .5s ease-in-out, color .5s ease-in-out;
-}
-.add-pill .add-pill-ico { position: relative; margin-right: 11px; }
-.add-pill .add-pill-blur {
-  background: linear-gradient(318deg, var(--pill-a) 0%, var(--pill-b) 100%);
-  border-radius: 100%;
-  padding: 4px 13px;
-  filter: blur(1px);
-}
-.add-pill .add-pill-plus { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); }
-.add-pill:hover .add-pill-main {
-  box-shadow: inset 0 0 3px var(--pill-press);
-  border-color: var(--pill-press-edge);
-  color: var(--pill-ink-dim);
-}
+/* Controls from the "web design button collection" by Freepik (freepik.com), recreated in CSS:
+   flat colour buttons with an icon block, a light divider and a darker bottom edge; square light
+   fields; segmented tabs. Roboto, as the kit uses. */
+.sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
 
-/* From Uiverse.io by Galahhad - https://uiverse.io/Galahhad/breezy-wolverine-23
-   MIT License, Copyright (c) Galahhad (Galahad)
-   Scoped as .ask-field around the chat's textarea. The original's input:valid (which needs
-   `required`) is :not(:placeholder-shown) here, so an empty Send gets no browser popup. */
-.composer .ask-field {
-  flex: 1; min-width: 0; margin: 0;
-  display: flex; align-items: center; box-sizing: border-box; position: relative;
-  border: 1px solid transparent; border-radius: 12px; overflow: hidden;
-  background: var(--ask-bg); padding: 9px; cursor: text;
-  font: inherit; color: inherit;
+.btn.k, .btn.k:hover, .btn.k:active {
+  --k: var(--k-slate); --k-edge: var(--k-slate-edge);
+  display: inline-flex; align-items: stretch; min-height: 44px; padding: 0;
+  border: 0; border-radius: 0; background: var(--k); color: var(--k-ink);
+  box-shadow: inset 0 -4px 0 var(--k-edge);
+  font: 500 15px var(--sans); text-align: left; white-space: nowrap; overflow: hidden;
+  transition: filter var(--dur-short) var(--ease-out), transform var(--dur-micro) var(--ease-out);
 }
-.composer .ask-field:hover { border-color: var(--ask-edge); }
-.composer .ask-field:focus-within { background: var(--ask-bg-focus); border-color: var(--ask-edge); }
-.ask-field textarea {
-  outline: none; width: 100%; min-height: 0; border: none; border-radius: 0;
-  background: none; padding: 0; color: var(--ask-ink);
+.btn.k-login { --k: var(--k-login); --k-edge: var(--k-login-edge); }
+.btn.k-signup { --k: var(--k-signup); --k-edge: var(--k-signup-edge); }
+.btn.k-chat { --k: var(--k-chat); --k-edge: var(--k-chat-edge); }
+.btn.k-share { --k: var(--k-share); --k-edge: var(--k-share-edge); }
+.btn.k-send { --k: var(--k-send); --k-edge: var(--k-send-edge); }
+.btn.k-fav { --k: var(--k-fav); --k-edge: var(--k-fav-edge); }
+.btn.k-msg { --k: var(--k-msg); --k-edge: var(--k-msg-edge); }
+.btn.k-download { --k: var(--k-download); --k-edge: var(--k-download-edge); }
+.btn.k-slate { --k: var(--k-slate); --k-edge: var(--k-slate-edge); }
+.btn.k .k-ico {
+  display: grid; place-items: center; flex: none; width: 44px; padding-bottom: 4px;
+  border-right: 1px solid var(--k-sep);
 }
-.ask-field textarea:focus-visible { outline: none; }
-.ask-field textarea:focus + .ask-slash,
-.ask-field textarea:not(:placeholder-shown) + .ask-slash { display: none; }
-.ask-field textarea:not(:placeholder-shown) ~ .ask-search { display: block; }
-.ask-field textarea:not(:placeholder-shown) { width: calc(100% - 22px); transform: translateX(20px); }
-.ask-field .ask-search, .ask-field .ask-slash { position: absolute; color: var(--ask-icon); }
-.ask-field .ask-search { display: none; width: 12px; height: auto; }
-.ask-field .ask-slash {
-  right: 7px;
-  border: 1px solid var(--key-edge);
-  background: linear-gradient(-225deg, var(--key-a), var(--key-b));
-  border-radius: 3px; text-align: center;
-  box-shadow: inset 0 -2px 0 0 var(--key-rim), inset 0 0 1px 1px var(--key-glint), 0 1px 2px 1px var(--key-drop);
-  cursor: pointer; font: 12px var(--sans); width: 15px;
-}
-.ask-field .ask-slash:active {
-  box-shadow: inset 0 1px 0 0 var(--key-rim), inset 0 0 1px 1px var(--key-glint), 0 1px 2px 0 var(--key-drop);
-  text-shadow: 0 1px 0 var(--ask-icon); color: transparent;
-}
+.btn.k .k-ico svg { width: 18px; height: 18px; }
+.btn.k .k-label { display: flex; align-items: center; flex: 1; justify-content: center; padding: 0 18px 4px; }
+.btn.k.tiny { min-height: 34px; font-size: 14px; box-shadow: inset 0 -3px 0 var(--k-edge); }
+.btn.k.tiny .k-ico { width: 34px; padding-bottom: 3px; }
+.btn.k.tiny .k-ico svg { width: 15px; height: 15px; }
+.btn.k.tiny .k-label { padding: 0 12px 3px; }
+.btn.k:hover:not(:disabled) { filter: brightness(1.08); }
+.btn.k:active:not(:disabled) { transform: translateY(2px); box-shadow: inset 0 -2px 0 var(--k-edge); }
+.btn.k:disabled { opacity: .55; cursor: not-allowed; filter: none; transform: none; }
 
-/* From Uiverse.io by Javierrocadev - https://uiverse.io/Javierrocadev/fuzzy-rabbit-3
-   MIT License, Copyright (c) Javierrocadev (Javier Roca)
-   Tailwind utilities turned into CSS and applied to every .btn (primary and quiet too). Each button
-   keeps its own size instead of the original's fixed 256x64. The glows' right/bottom moves are the
-   same distances done with transform, and the transitions name their properties instead of `all`. */
-.btn, .btn.primary, .btn.quiet {
-  position: relative; overflow: hidden; transform-origin: left; isolation: isolate;
-  background: var(--glow-bg); color: var(--glow-ink);
-  border: 1px solid var(--glow-edge); border-radius: 8px;
-  padding: 12px; text-align: left; font-weight: 700;
-  text-decoration: underline; text-underline-offset: 2px; text-decoration-thickness: auto;
-  transition: color .5s ease, border-color .5s ease, text-decoration-color .5s ease,
-    text-underline-offset .5s ease, text-decoration-thickness .5s ease;
+/* segmented tabs, like the kit's view switcher */
+.tabs-row { border-bottom: 0; }
+.tabs { gap: 4px; }
+.tab, .tab:hover, .tab:active {
+  min-height: 38px; padding: 0 18px; margin: 0; border: 0; border-radius: 0;
+  background: var(--k-tab); color: var(--k-field-ink); font: 500 15px var(--sans);
 }
-.btn.tiny { padding: 4px 12px; }
-.btn::before, .btn::after {
-  /* below the label: inside the button's own layer, z-index -1 paints over its background, under its text */
-  content: ""; position: absolute; z-index: -1; border-radius: 9999px; filter: blur(16px);
-  pointer-events: none;
-  transition: transform .5s ease, box-shadow .5s ease, filter .5s ease;
-}
-.btn::before { width: 48px; height: 48px; right: 4px; top: 4px; background: var(--glow-violet); }
-.btn::after { width: 80px; height: 80px; right: 32px; top: 12px; background: var(--glow-rose); }
-.btn:hover:not(:disabled), .btn.primary:hover:not(:disabled), .btn.quiet:hover:not(:disabled) {
-  background: var(--glow-bg); border-color: var(--glow-rose); color: var(--glow-rose);
-  text-underline-offset: 4px; text-decoration-thickness: 2px;
-}
-.btn:hover:not(:disabled)::before {
-  transform: translateX(-44px); filter: blur(8px);
-  box-shadow: 20px 20px 20px 30px var(--glow-fuchsia);
-}
-.btn:hover:not(:disabled)::after { transform: translateX(64px); }
-.btn:active, .btn.primary:active { transform: none; background: var(--glow-bg); }
-.btn:disabled, .btn.primary:disabled { background: var(--glow-bg); border-color: var(--glow-edge); color: var(--glow-ink); opacity: .55; }
+.tab:hover { filter: brightness(1.06); }
+.tab[aria-selected="true"] { background: var(--k-slate); color: var(--k-ink); border: 0; }
 
-/* From Uiverse.io by adamgiebl - https://uiverse.io/adamgiebl/smart-moth-68
-   MIT License, Copyright (c) adamgiebl (Adam Giebl)
-   Scoped as .send-fly on the chat's Send button. Text is 17px instead of 20px so the button
-   matches the chat box's height; the transitions name their properties instead of `all`. */
-.composer .send-fly {
-  flex: none; font-family: inherit; font-size: 17px;
-  background: var(--fly-bg); color: var(--fly-ink);
-  padding: .7em 1em .7em .9em;
-  display: flex; align-items: center;
-  border: none; border-radius: 16px; overflow: hidden;
-  transition: transform .2s, opacity .2s;
-  cursor: pointer;
+/* square light fields */
+input, textarea, select {
+  background: var(--k-field); color: var(--k-field-ink);
+  border: 1px solid var(--k-field); border-radius: 0;
 }
-.send-fly .send-fly-wrap-1, .send-fly .send-fly-wrap { display: block; }
-.send-fly .send-fly-label { display: block; margin-left: .3em; transition: transform .3s ease-in-out; }
-.send-fly svg { display: block; transform-origin: center center; transition: transform .3s ease-in-out; }
-.send-fly:hover:not(:disabled) .send-fly-wrap { animation: send-fly-1 .6s ease-in-out infinite alternate; }
-.send-fly:hover:not(:disabled) svg { transform: translateX(1.2em) rotate(45deg) scale(1.1); }
-.send-fly:hover:not(:disabled) .send-fly-label { transform: translateX(5em); }
-.send-fly:active:not(:disabled) { transform: scale(.95); }
-.send-fly:disabled { opacity: .55; cursor: not-allowed; }
-.send-fly[aria-busy="true"] { cursor: progress; }
-@keyframes send-fly-1 {
-  from { transform: translateY(.1em); }
-  to { transform: translateY(-.1em); }
-}
-@media (prefers-reduced-motion: reduce) {
-  .send-fly:hover .send-fly-wrap { animation: none; }
-}
+input::placeholder, textarea::placeholder { color: var(--k-field-dim); }
+.composer { gap: 0; align-items: stretch; }
+.composer textarea { min-height: 44px; padding: 11px 14px; }
