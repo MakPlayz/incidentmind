@@ -1,3 +1,5 @@
+<p><img src="static/img/icon.svg" alt="IncidentMind logo" width="96"></p>
+
 # IncidentMind: the on-call copilot that remembers every incident
 
 > When production is down at 3 AM, the fix is usually already known. It's buried in a

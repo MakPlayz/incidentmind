@@ -178,6 +178,14 @@ export function initChat({ seed }) {
     input.style.height = `${Math.min(input.scrollHeight + 2, Math.ceil(line * 4 + 20))}px`;
   };
   input.addEventListener("input", grow);
+  // The field shows a "/" key: pressing it anywhere outside a text field jumps to the chat box.
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key !== "/" || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+    const t = ev.target;
+    if (t.closest?.("input, textarea, select, [contenteditable]") || $("chat-view").hidden) return;
+    ev.preventDefault();
+    input.focus();
+  });
   input.addEventListener("keydown", (ev) => {
     if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) {
       ev.preventDefault();

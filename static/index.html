@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="IncidentMind is an on-call copilot that recalls how your team fixed past incidents from Hindsight memory, and learns from every fix.">
   <title>IncidentMind: on-call copilot with memory</title>
-  <link rel="icon" href="data:,">
+  <link rel="icon" href="/static/img/icon.svg" type="image/svg+xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@75..100,400..800&family=JetBrains+Mono:wght@400;600&display=swap">
@@ -14,7 +14,7 @@
 <body>
   <header class="topbar">
     <div class="brand">
-      <svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><path d="M4 22h5l3-9 4 14 4-20 3 15h5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <svg class="mark" viewBox="0 0 856 526" fill="currentColor" aria-hidden="true"><path d="M6 5 120 70V472L6 520ZM162 28 466 215 850 7V208L730 268V177L452 325 282 217V410L162 461ZM730 300 850 245V518L730 435Z"/></svg>
       <h1>IncidentMind</h1>
     </div>
     <div class="actions">
@@ -28,7 +28,7 @@
       <aside class="alerts" aria-labelledby="alerts-title">
         <div class="col-head">
           <h2 id="alerts-title">Firing now</h2>
-          <button class="btn tiny" id="btn-new-alert">Add alert</button>
+          <button class="add-pill" id="btn-new-alert"><span class="add-pill-main"><span class="add-pill-ico" aria-hidden="true"><span class="add-pill-blur"></span><span class="add-pill-plus">+</span></span>Add alert</span></button>
         </div>
         <ul id="alert-list" class="alert-list"></ul>
       </aside>
@@ -60,8 +60,17 @@
         <ol class="thread" id="thread" role="log" aria-live="polite" aria-label="Conversation"></ol>
         <form class="composer" id="composer">
           <label class="visually-hidden" for="chat-input">Your question</label>
-          <textarea id="chat-input" rows="1" maxlength="2000" placeholder="Ask about any past incident"></textarea>
-          <button class="btn primary" id="btn-send">Send</button>
+          <label class="ask-field">
+            <textarea id="chat-input" rows="1" maxlength="2000" placeholder="Ask about any past incident"></textarea>
+            <kbd class="ask-slash" aria-hidden="true">/</kbd>
+            <svg class="ask-search" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 56.966 56.966"><path d="M55.146 51.887 41.588 37.786A22.926 22.926 0 0 0 46.984 23c0-12.682-10.318-23-23-23s-23 10.318-23 23 10.318 23 23 23c4.761 0 9.298-1.436 13.177-4.162l13.661 14.208c.571.593 1.339.92 2.162.92.779 0 1.518-.297 2.079-.837a3.004 3.004 0 0 0 .083-4.242zM23.984 6c9.374 0 17 7.626 17 17s-7.626 17-17 17-17-7.626-17-17 7.626-17 17-17z" fill="currentColor"/></svg>
+          </label>
+          <button class="send-fly" id="btn-send">
+            <span class="send-fly-wrap-1" aria-hidden="true"><span class="send-fly-wrap">
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" focusable="false"><path fill="none" d="M0 0h24v24H0z"/><path fill="currentColor" d="M1.946 9.315c-.522-.174-.527-.455.01-.634l19.087-6.362c.529-.176.832.12.684.638l-5.454 19.086c-.15.529-.455.547-.679.045L12 14l6-8-8 6-8.054-2.685z"/></svg>
+            </span></span>
+            <span class="send-fly-label">Send</span>
+          </button>
         </form>
       </div>
 
