@@ -4,12 +4,14 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace as NS
 
+import httpx
 import pytest
+from groq import APIConnectionError
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app import config  # noqa: E402
-from app.agent import IncidentAgent  # noqa: E402
+from app.agent import IncidentAgent, _widened_commands  # noqa: E402
 from app.memory import LocalMemory, incident_to_text  # noqa: E402
 
 PAST = json.loads((config.DATA_DIR / "past_incidents.json").read_text(encoding="utf-8"))
@@ -251,3 +253,74 @@ def test_chat_flags_a_destructive_command_widened_from_memory(tmp_path):
     agent = _mc_agent(tmp_path, msg(content="Run `/kill @e[type=minecraft:item]` (ALERT-3005)."))
     r = agent.chat([{"role": "user", "content": "TPS dropped, can't keep up, minecraft item pile. How did we fix it?"}])
     assert "check its scope" in r["answer"].lower()
+
+
+@pytest.mark.parametrize("cmd, recorded", [
+    ("/kill @e", f"ran {SCOPED} to clear the item pile"),                      # filter dropped
+    ("/kill @e[type=minecraft:item", f"ran {SCOPED} to clear"),                 # cut inside the filter
+    ("DELETE FROM sessions", "ran DELETE FROM sessions WHERE expired = true"),  # condition dropped
+    ("DELETE FROM sessions", "ran `DELETE FROM sessions where expired`"),
+    ("rm -rf /var/data", "ran rm -rf /var/data/tmp and restarted"),            # parent directory
+    ("kubectl delete pod", "ran kubectl delete pod checkout-web-1"),
+])
+def test_a_shortened_destructive_command_is_flagged(cmd, recorded):
+    assert _widened_commands(f"Run `{cmd}`", recorded) == [cmd]
+
+
+@pytest.mark.parametrize("recorded", [
+    f"ran {SCOPED} to clear the item pile",
+    f"How it was fixed: {SCOPED}",
+    f"How it was fixed: {SCOPED}\nWhat did NOT work: N/A",
+    f"ran {SCOPED}, then lowered the spawn cap",
+    f"The fix was {SCOPED}.",
+    f"ran `{SCOPED}` twice",
+    f"ran `say clearing && {SCOPED}`",
+])
+def test_the_exact_recorded_command_is_not_flagged(recorded):
+    assert _widened_commands(f"Run `{SCOPED}`", recorded) == []
+
+
+def test_triage_flags_a_shortened_kill(tmp_path):
+    plan = {**PLAN, "matched_incidents": [{"id": "ALERT-3005", "why": "same"}],
+            "immediate_actions": ["Clear items: `/kill @e`"]}
+    r = _mc_agent(tmp_path, msg(content=json.dumps(plan))).triage(MC_ALERT)
+    assert any("`/kill @e`" in n and "scope" in n for n in r["notes"])
+
+
+def test_groq_down_still_answers_from_memory(tmp_path):
+    agent = make_agent(tmp_path, [RuntimeError("503"), RuntimeError("503")])
+    r = agent.triage(ALERTS["ALERT-2207"])
+    assert r["plan"]["matched_incidents"][0]["id"] == "INC-1042"
+    assert r["plan"]["immediate_actions"]
+    assert any("without the model" in n for n in r["notes"])
+
+
+def test_json_mode_failure_still_answers_from_memory(tmp_path):
+    agent = make_agent(tmp_path, [msg(content="prose"), msg(content="more prose")])
+    r = agent.triage(ALERTS["ALERT-2207"])
+    assert r["plan"]["matched_incidents"][0]["id"] == "INC-1042"
+
+
+def test_groq_down_without_memory_gives_the_generic_plan(tmp_path):
+    r = make_agent(tmp_path, [RuntimeError("503")]).triage(ALERTS["ALERT-2207"], use_memory=False)
+    assert r["plan"]["immediate_actions"] and r["plan"]["matched_incidents"] == []
+    assert r["memories"] == []
+    assert any("without the model" in n for n in r["notes"])
+
+
+def test_an_unreachable_groq_is_not_tried_twice(tmp_path):
+    down = APIConnectionError(request=httpx.Request("POST", "https://api.groq.com"))
+    agent = make_agent(tmp_path, [down])
+    r = agent.triage(ALERTS["ALERT-2207"])
+    assert len(agent.groq.calls) == 1
+    assert r["plan"]["matched_incidents"][0]["id"] == "INC-1042"
+
+
+def test_the_fallback_never_suggests_another_services_fix(tmp_path):
+    agent = _mc_agent(tmp_path, RuntimeError("503"))
+    agent.groq.script.append(RuntimeError("503"))
+    r = agent.triage({**MC_ALERT, "service": "billing"})
+    assert r["memories"], "the look-alike must be recalled for this test to mean anything"
+    shown = r["plan"]["likely_root_cause"] + " ".join(r["plan"]["immediate_actions"])
+    assert "/kill" not in shown and "ALERT-3005" not in shown
+    assert r["plan"]["confidence"] == "low"

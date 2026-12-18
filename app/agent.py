@@ -21,6 +21,8 @@ import re
 import time
 from typing import Any
 
+from groq import APIConnectionError, Groq
+
 from . import config
 from .memory import Memory, MemoryError_
 
@@ -86,17 +88,45 @@ _DESTRUCTIVE = re.compile(r"(?:^|[\s/;&|])(?:kill|killall|pkill|rm|del|delete|dr
 _SPACES = re.compile(r"\s+")
 
 
+# After a recorded command, prose goes on ("... to clear the pile"). These say the command itself went on:
+# a flag, path, selector, number or name-with-punctuation, or an SQL-style keyword (WHERE, LIMIT).
+_ARGUMENT = re.compile(r"[-/@$*~.'\"{\[<>|&=]|\S*[\w][-/=_:@]\w|\S*\d|[A-Z]{2,}\b")
+_COMMAND_END = re.compile(r"[`'\"),.;:!?]*(?:\s+|$)")
+_SEPARATOR = re.compile(r";|&&")
+
+
+def _is_recorded(cmd: str, memory_text: str) -> bool:
+    """True if memory holds this whole command, not just a longer one that starts the same way.
+
+    A plain substring test lets `/kill @e` through when memory recorded `/kill @e[distance=..48]`.
+    Code spans are compared exactly. In prose, a plain word after the command is read as the
+    sentence continuing, so an argument that is a plain lower-case word can't be told apart.
+    """
+    cmd = _SPACES.sub(" ", cmd)
+    for span in _CODE.findall(memory_text):
+        for part in [span, *_SEPARATOR.split(span)]:
+            part = _SPACES.sub(" ", part).strip()
+            if part == cmd or part.endswith(" " + cmd):
+                return True
+    prose = _SPACES.sub(" ", _CODE.sub(" ; ", memory_text))
+    start = r"(?<!\w)" if cmd[:1].isalnum() else ""
+    for m in re.finditer(start + re.escape(cmd), prose):
+        end = _COMMAND_END.match(prose, m.end())
+        if end and (end.group().strip() or not _ARGUMENT.match(prose, end.end())):
+            return True
+    return False
+
+
 def _widened_commands(text: str, memory_text: str) -> list[str]:
     """Destructive commands in a suggestion that memory never recorded word for word.
 
     The model generalises: a fix recorded as `/kill @e[type=item,distance=..48]` can come back as
     `/kill @e[type=item]`, which on a live server deletes every dropped item in the world.
     """
-    recorded = _SPACES.sub(" ", memory_text)
     out = []
     for cmd in _CODE.findall(text):
         cmd = cmd.strip()
-        if _DESTRUCTIVE.search(cmd) and _SPACES.sub(" ", cmd) not in recorded and cmd not in out:
+        if _DESTRUCTIVE.search(cmd) and cmd not in out and not _is_recorded(cmd, memory_text):
             out.append(cmd)
     return out
 
@@ -233,10 +263,9 @@ class IncidentAgent:
         self.memory = memory
         self.groq = None
         if config.GROQ_API_KEY:
-            from groq import Groq
-
             # Groq's free tier allows 8k tokens/min; the SDK backs off on 429 using Retry-After.
-            self.groq = Groq(api_key=config.GROQ_API_KEY, max_retries=5)
+            # The timeout is per attempt: a responder shouldn't wait minutes for the fallback.
+            self.groq = Groq(api_key=config.GROQ_API_KEY, max_retries=3, timeout=20.0)
 
     @property
     def llm_label(self) -> str:
@@ -311,10 +340,17 @@ class IncidentAgent:
         if not self.groq:
             plan = self._offline_plan(alert, gathered if use_memory else [])
             notes.append("LLM offline: plan assembled from memory without a model.")
-        elif not use_memory:
-            plan = self._final_json(SYSTEM_NO_MEMORY, f"New alert:\n{alert_text}")
         else:
-            plan = self._agent_loop(alert_text, gathered, trace, notes)
+            try:
+                if use_memory:
+                    plan = self._agent_loop(alert_text, gathered, trace, notes)
+                else:
+                    plan = self._final_json(SYSTEM_NO_MEMORY, f"New alert:\n{alert_text}")
+            except Exception as exc:  # Groq down, rate-limited, or no usable JSON
+                log.warning("model unavailable, using the offline plan: %s", exc)
+                plan = self._offline_plan(alert, gathered)
+                source = "team memory" if use_memory else "a generic checklist"
+                notes.append(f"The model failed ({type(exc).__name__}); this plan comes from {source}, without the model.")
 
         result = _normalise(plan)
         if not use_memory:
@@ -366,6 +402,8 @@ class IncidentAgent:
         for _round in range(3):
             try:
                 resp = self._chat(messages, tools=TOOLS)
+            except APIConnectionError:
+                raise  # Groq is unreachable: a second call would only make the responder wait longer
             except Exception as exc:  # e.g. groq BadRequestError code=tool_use_failed
                 notes.append(f"Tool calling failed ({type(exc).__name__}); answered from recalled memories.")
                 log.warning("tool loop error: %s", exc)
@@ -402,10 +440,12 @@ class IncidentAgent:
         return self._final_json(SYSTEM_WITH_MEMORY, user)
 
     def _offline_plan(self, alert: dict[str, Any], mems: list[Memory]) -> dict[str, Any]:
+        # Another service's fix would mislead the responder (see the cross-service check in triage).
+        mems = [m for m in mems if m.meta.get("service") in (None, alert.get("service"))]
         if not mems:
             return {
                 "summary": alert.get("title", ""),
-                "likely_root_cause": "Unknown - no model and no memory available.",
+                "likely_root_cause": "Unknown - no model available and no matching incident in memory.",
                 "confidence": "low",
                 "immediate_actions": [
                     "Check recent deploys and config changes for the service",
@@ -421,7 +461,7 @@ class IncidentAgent:
                 ids.append(m.document_id)
         return {
             "summary": alert.get("title", ""),
-            "likely_root_cause": f"Similar to {top.document_id}: {top.text[:300]}",
+            "likely_root_cause": f"Similar to {top.document_id or 'a past incident'}: {top.text[:300]}",
             "confidence": "medium",
             "matched_incidents": [{"id": i, "why": "recalled from memory"} for i in ids[:3]],
             "immediate_actions": [m.text[:240] for m in mems[:3]],
